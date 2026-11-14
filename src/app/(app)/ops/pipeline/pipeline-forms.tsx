@@ -1,11 +1,13 @@
 "use client";
 
+import Form from "next/form";
 import { useRouter } from "next/navigation";
-import { useActionState, useState } from "react";
+import { useActionState, useState, type ReactNode } from "react";
 import { ActionForm, Field, SubmitButton } from "@/components/forms";
-import { cx } from "@/components/ui";
+import { buttonClass, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
 import { BLOCKER_NAME_MAX, NEW_BLOCKER } from "@/lib/ops-metrics";
+import { Dialog } from "../../projects/workspace-forms";
 
 /** A select that saves as soon as it changes (priority, reviewer). Keyed on the saved value: React resets the form after the action, so it remounts with the new value. */
 export function AutoSubmitSelect({
@@ -118,103 +120,72 @@ export function AutoSubmitDate({
   );
 }
 
-/** The Preview Link cell: the link, plus an edit box (saves on Enter or when it loses focus; Esc cancels). */
-export function PreviewLinkCell({ action, link, canEdit }: { action: (state: ActionState, formData: FormData) => Promise<ActionState>; link: string | null; canEdit: boolean }) {
-  const [state, formAction, pending] = useActionState(action, {});
-  const [editing, setEditing] = useState(false);
-  const [saved, setSaved] = useState(link);
-  if (saved !== link) {
-    setSaved(link);
-    setEditing(false); // the save landed
-  }
-  if (editing) {
-    return (
-      <form action={formAction} className="w-[220px]">
-        <input
-          name="previewLink"
-          type="url"
-          defaultValue={link ?? ""}
-          autoFocus
-          disabled={pending}
-          placeholder="https://…"
-          aria-label="Preview link"
-          onBlur={(e) => (e.currentTarget.value.trim() === (link ?? "") ? setEditing(false) : e.currentTarget.form?.requestSubmit())}
-          onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
-          className="w-full rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-xs outline-none focus:border-brand-500"
-        />
-        {state.error && <p className="mt-0.5 text-xs whitespace-normal text-rose-600">{state.error}</p>}
-      </form>
-    );
-  }
+/** The list's filter bar: dropdowns apply as soon as they change, search on Enter. */
+export function FilterForm({ children }: { children: ReactNode }) {
   return (
-    <span className="flex max-w-[220px] items-center gap-1.5">
-      {link ? (
-        <a href={link} target="_blank" rel="noopener noreferrer" className="truncate text-brand-700 hover:underline" title={link}>
-          {link.replace(/^https?:\/\/(www\.)?/, "")}
-        </a>
-      ) : (
-        <span className="text-slate-300">—</span>
-      )}
-      {canEdit && (
-        <button type="button" onClick={() => setEditing(true)} className="text-slate-400 hover:text-slate-700" aria-label={link ? "Edit preview link" : "Add preview link"}>
-          ✎
-        </button>
-      )}
-    </span>
+    <Form
+      action="/ops/pipeline"
+      onChange={(e) => {
+        if ((e.target as HTMLElement).tagName === "SELECT") e.currentTarget.requestSubmit();
+      }}
+      className="flex flex-wrap items-center gap-2 p-3"
+    >
+      {children}
+    </Form>
   );
 }
 
-/** The Notes / Remarks cell: the note cut short, plus a box to edit it in place (Enter or clicking away saves,
- * Shift+Enter adds a line, Esc cancels). Same rights and action as the task panel's notes editor. */
-export function NotesCell({ action, notes, canEdit }: { action: (state: ActionState, formData: FormData) => Promise<ActionState>; notes: string | null; canEdit: boolean }) {
-  const [state, formAction, pending] = useActionState(action, {});
-  const [editing, setEditing] = useState(false);
-  const [saved, setSaved] = useState(notes);
-  if (saved !== notes) {
-    setSaved(notes);
-    setEditing(false); // the save landed
-  }
-  if (editing) {
-    return (
-      <form action={formAction} className="w-[260px]">
-        <textarea
-          name="notes"
-          rows={3}
-          maxLength={2000}
-          defaultValue={notes ?? ""}
-          autoFocus
-          disabled={pending}
-          placeholder="Progress, decisions, anything the team should know"
-          aria-label="Notes / Remarks"
-          onBlur={(e) => (e.currentTarget.value.trim() === (notes ?? "") ? setEditing(false) : e.currentTarget.form?.requestSubmit())}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setEditing(false);
-            else if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              e.currentTarget.form?.requestSubmit();
-            }
-          }}
-          className="w-full resize-y rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs not-italic outline-none focus:border-brand-500"
-        />
-        {state.error && <p className="mt-0.5 text-xs whitespace-normal text-rose-600 not-italic">{state.error}</p>}
-      </form>
-    );
-  }
+/** Preview link: a Submit button that opens a box to enter it; once submitted, a View link plus a way to change it. */
+export function PreviewLinkCell({ action, link, canEdit, taskLabel }: { action: (state: ActionState, formData: FormData) => Promise<ActionState>; link: string | null; canEdit: boolean; taskLabel: string }) {
+  const [open, setOpen] = useState(false);
+  const [state, formAction, pending] = useActionState(async (previous: ActionState, formData: FormData) => {
+    const result = await action(previous, formData);
+    if (!result.error) setOpen(false);
+    return result;
+  }, {});
   return (
-    <span className="flex max-w-[260px] items-center gap-1.5">
-      {notes ? (
-        <span className="truncate" title={notes}>
-          {notes}
+    <>
+      {link ? (
+        <span className="inline-flex items-center gap-2">
+          <a href={link} target="_blank" rel="noopener noreferrer" title={link} className="text-sm font-semibold text-brand-700 hover:underline">
+            View ↗
+          </a>
+          {canEdit && (
+            <button type="button" onClick={() => setOpen(true)} className="text-xs text-slate-400 hover:text-slate-700">
+              Change
+            </button>
+          )}
         </span>
-      ) : (
-        <span className="text-slate-300 not-italic">—</span>
-      )}
-      {canEdit && (
-        <button type="button" onClick={() => setEditing(true)} className="shrink-0 text-slate-400 not-italic hover:text-slate-700" aria-label={notes ? "Edit notes" : "Add notes"}>
-          ✎
+      ) : canEdit ? (
+        <button type="button" onClick={() => setOpen(true)} className={buttonClass("secondary", "sm")}>
+          Submit
         </button>
+      ) : (
+        <span className="text-xs text-slate-400">Not submitted</span>
       )}
-    </span>
+      {open && (
+        <Dialog title={link ? "Change preview link" : "Submit preview link"} onClose={() => setOpen(false)}>
+          <p className="-mt-2 mb-4 truncate text-sm text-slate-500">{taskLabel}</p>
+          <form action={formAction} className="space-y-4 whitespace-normal">
+            <div>
+              <label htmlFor="previewLink" className="label">
+                Preview link
+              </label>
+              <input id="previewLink" name="previewLink" type="url" defaultValue={link ?? ""} required={!link} autoFocus disabled={pending} placeholder="https://drive.google.com/…" className="input" />
+              {state.error ? <p className="mt-1 text-xs text-rose-600">{state.error}</p> : <p className="mt-1 text-xs text-slate-500">{link ? "Leave it empty to remove the link." : "Paste the link where this work can be seen."}</p>}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setOpen(false)} className={buttonClass("secondary")}>
+                Cancel
+              </button>
+              <button type="submit" disabled={pending} className={buttonClass("primary")}>
+                {pending ? "Saving…" : link ? "Save" : "Submit"}
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </>
   );
 }
 

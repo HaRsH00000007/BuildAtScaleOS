@@ -39,3 +39,36 @@ h2 {
 .label {
   @apply mb-1 block text-xs font-medium text-slate-600;
 }
+
+/* Sidebar logo, a 10-second loop: letter hop, then light sweep. The card itself stays still. */
+.logo-letter {
+  display: inline-block;
+  animation: logo-letter 10s ease-in-out infinite;
+}
+
+.logo-glint {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgb(255 255 255 / 0.95), transparent);
+  transform: translateX(-120%);
+  animation: logo-glint 10s ease-in-out infinite;
+}
+
+@keyframes logo-letter {
+  0%, 40%, 48%, 100% { transform: none; }
+  44% { transform: translateY(-5px); }
+}
+
+@keyframes logo-glint {
+  0%, 62% { transform: translateX(-120%); }
+  74%, 100% { transform: translateX(270%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .logo-letter,
+  .logo-glint {
+    animation: none;
+  }
+}
