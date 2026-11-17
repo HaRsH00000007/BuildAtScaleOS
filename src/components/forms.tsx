@@ -19,7 +19,7 @@ export function ActionForm({
   return (
     <form action={formAction} className={className}>
       {state.error && (
-        <div role="alert" className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+        <div role="alert" className="mb-3 rounded-[10px] bg-bad-tint px-3 py-2 text-sm text-bad">
           {state.error}
         </div>
       )}
@@ -54,10 +54,10 @@ export function Field({
     <div>
       <label htmlFor={name} className="label">
         {label}
-        {required && <span className="text-rose-500"> *</span>}
+        {required && <span className="text-bad"> *</span>}
       </label>
       {children}
-      {error?.[0] && <p className="mt-1 text-xs text-rose-600">{error[0]}</p>}
+      {error?.[0] && <p className="mt-1 text-xs text-bad">{error[0]}</p>}
     </div>
   );
 }

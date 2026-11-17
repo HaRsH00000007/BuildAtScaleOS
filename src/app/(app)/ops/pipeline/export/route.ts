@@ -3,7 +3,9 @@ import { db } from "@/lib/db";
 import { formatDate, monthLabel } from "@/lib/format";
 import { formatDayIn, formatDuration, PIPELINE_STATUS_LABEL, PRIORITY_LABEL, reviewWait, SLA_LABEL, slaStatus, taskMonth, turnaroundHours, urgencyColumn } from "@/lib/ops-metrics";
 import { PIPELINE_SORTS, pipelineWhere, readPipelineFilters } from "@/lib/ops-pipeline";
+import { dayIn } from "@/lib/ops-metrics";
 import { TIME_ZONE } from "@/lib/org";
+import { applyChips } from "@/lib/task-chips";
 
 // Task Pipeline CSV with the same filters as the screen. Columns follow the Google Sheet's Task Pipeline tab.
 const csvCell = (v: unknown) => {
@@ -16,7 +18,7 @@ export async function GET(request: Request) {
   if (!user) return new Response("Unauthorized", { status: 401 });
   if (!can(user, "ops.view")) return new Response("Forbidden", { status: 403 });
   const f = readPipelineFilters(Object.fromEntries(new URL(request.url).searchParams));
-  const tasks = await db.task.findMany({
+  const all = await db.task.findMany({
     where: pipelineWhere(f),
     orderBy: PIPELINE_SORTS[f.sort]!.orderBy,
     include: {
@@ -24,12 +26,14 @@ export async function GET(request: Request) {
       assignee: true,
       reviewer: true,
       blockerType: true,
-      events: { where: { action: { in: ["approve", "reject"] } }, orderBy: { createdAt: "desc" }, take: 1, select: { createdAt: true } },
+      events: { where: { action: { in: ["approve", "reject", "client_review"] } }, orderBy: { createdAt: "desc" }, take: 1, select: { createdAt: true } },
     },
   });
   const now = new Date();
+  // Same Just me / Everyone scope and chip as the screen.
+  const tasks = applyChips(all, f.scope, f.chip, user.id, dayIn(now, TIME_ZONE)).shown;
   // The sheet's 20 columns in its order, then fields the sheet does not have.
-  const header = ["Task ID", "Task Name", "Project Name", "Client", "Assignee", "Priority", "Start Date", "Due Date", "Completed Date", "Status", "Task Completion Time", "Notes / Remarks", "SLA Delivery Status", "Month", "Urgency", "Blocker Category", "Reviewer", "Revision Count", "Under Review Date", "Review Wait Time", "Blocker Note", "Client Action", "Reopen Count"];
+  const header = ["Task ID", "Task Name", "Project Name", "Client", "Assignee", "Priority", "Start Date", "Due Date", "Completed Date", "Status", "Task Completion Time", "Notes / Remarks", "SLA Delivery Status", "Month", "Urgency", "Blocker Category", "Reviewer", "Revision Count", "Under Review Date", "Review Wait Time", "Blocker Note", "Client Action", "Reopen Count", "Asset Format", "Preview Link", "Hidden From Client Report"];
   const lines = [header.join(",")];
   for (const t of tasks) {
     lines.push(
@@ -57,6 +61,9 @@ export async function GET(request: Request) {
         t.blockerNote ?? "",
         t.clientAction ?? "",
         t.reopenCount,
+        t.assetFormat ?? "",
+        t.previewLink ?? "",
+        t.hideFromClientReport ? "Yes" : "No",
       ]
         .map(csvCell)
         .join(","),

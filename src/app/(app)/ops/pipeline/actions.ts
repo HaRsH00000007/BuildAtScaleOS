@@ -22,7 +22,7 @@ function refresh() {
   revalidatePath("/projects");
 }
 
-const SIMPLE_ACTIONS = ["start", "deny", "resume", "complete", "approve", "reject", "revert"] as const;
+const SIMPLE_ACTIONS = ["start", "deny", "resume", "complete", "approve", "reject", "revert", "client_review"] as const;
 
 export async function moveTask(formData: FormData) {
   const user = await assertPermission("ops.view");
@@ -60,7 +60,7 @@ export async function blockTask(taskId: string, _: ActionState, formData: FormDa
     const user = await assertPermission("ops.view");
     const read = await readBlocker(formData, user.id);
     if (read.error) return read.error;
-    await runTaskAction(user, taskId, "hold", read.blocker);
+    await runTaskAction(user, taskId, "hold", { blocker: read.blocker });
   } catch (err) {
     return toActionError(err);
   }
@@ -212,4 +212,63 @@ export async function setReviewer(formData: FormData) {
     data: { reviewerId: reviewer?.id ?? null, events: { create: { userId: user.id, kind: "REVIEWER", note: reviewer ? `Reviewer: ${reviewer.name}` : "Reviewer removed" } } },
   });
   refresh();
+}
+
+// ── Review rounds and comments (UI handoff: "Submit round N for review", reviewer decisions, Comment) ─────────────
+
+const roundSchema = z.object({
+  link: z.string({ required_error: "Paste the Frame.io or preview link" }).trim().url("Enter a full link, starting with https://").max(2000),
+  note: z.string().max(2000, "Keep it under 2000 characters").optional(),
+});
+
+/** The assignee (or an assigner) submits the work: the workflow's Complete, carrying the link and what changed. */
+export async function submitForReview(taskId: string, _: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const user = await assertPermission("ops.view");
+    const parsed = roundSchema.safeParse(formObject(formData));
+    if (!parsed.success) return fromZod(parsed.error);
+    await runTaskAction(user, taskId, "complete", { link: parsed.data.link, note: parsed.data.note });
+  } catch (err) {
+    return toActionError(err);
+  }
+  refresh();
+  return {};
+}
+
+const decisionSchema = z
+  .object({
+    decision: z.enum(["approve", "reject", "client_review"], { errorMap: () => ({ message: "Choose a decision" }) }),
+    feedback: z.string().max(2000, "Keep it under 2000 characters").optional(),
+  })
+  .refine((d) => d.decision !== "reject" || !!d.feedback, { path: ["feedback"], message: "Say what needs to change" });
+
+/** The reviewer's answer to the latest round: Approve, Request changes (feedback required) or Send to client review. */
+export async function decideReview(taskId: string, _: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const user = await assertPermission("ops.view");
+    const parsed = decisionSchema.safeParse(formObject(formData));
+    if (!parsed.success) return fromZod(parsed.error);
+    await runTaskAction(user, taskId, parsed.data.decision, { feedback: parsed.data.feedback });
+  } catch (err) {
+    return toActionError(err);
+  }
+  refresh();
+  return {};
+}
+
+const commentSchema = z.object({ body: z.string({ required_error: "Write a comment" }).min(1, "Write a comment").max(2000, "Keep it under 2000 characters") });
+
+/** Anyone who can open the task pipeline can comment on a task. */
+export async function addComment(taskId: string, _: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const user = await assertPermission("ops.view");
+    const parsed = commentSchema.safeParse(formObject(formData));
+    if (!parsed.success) return fromZod(parsed.error);
+    await db.taskComment.create({ data: { taskId, userId: user.id, body: parsed.data.body } });
+  } catch (err) {
+    return toActionError(err);
+  }
+  refresh();
+  revalidatePath(`/my-tasks/${taskId}`);
+  return {};
 }

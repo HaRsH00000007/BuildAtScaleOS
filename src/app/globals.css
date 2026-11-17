@@ -1,43 +1,77 @@
 @import "tailwindcss";
 
 @theme {
-  /* BuildAtScale palette, taken from buildatscale.com: black canvas, warm cream surface, electric-blue actions and a
-     cyan highlight. brand-600 is the site's button blue (#2584fc). */
-  --color-brand-50: #eef6ff;
-  --color-brand-100: #d9eaff;
-  --color-brand-200: #bcdbff;
-  --color-brand-300: #8ec3fe;
-  --color-brand-400: #5aa5fd;
-  --color-brand-500: #3a93fc;
-  --color-brand-600: #2584fc;
-  --color-brand-700: #156ce0;
-  --color-brand-800: #1757b4;
-  --color-brand-900: #18488d;
-  --color-accent: #24ffff;
-  --color-cream: #fff8ef;
-  --color-cream-200: #f3e9dc;
-  --color-ink: #0b0b0b;
-  --color-ink-800: #18181b;
-  --color-ink-700: #27272a;
-  --font-sans: var(--font-lato), "Lato", ui-sans-serif, system-ui, sans-serif;
-  --font-display: var(--font-titillium), "Titillium Web", ui-sans-serif, system-ui, sans-serif;
+  /* Buildatscale OS UI handoff (buildatscale-os-ui.zip, tokens.css): cream surfaces, ink text and actions, warm greys.
+     The older palette names are kept and remapped, so every screen takes the new look: "brand" is now ink (primary
+     buttons, active states), "white" is the cream card surface, and the slate greys are the handoff's warm greys. */
+  --color-brand-50: #ede6d7; /* selected row */
+  --color-brand-100: #e8e1d3; /* sunken: segmented controls, chips, progress tracks */
+  --color-brand-200: #ddd5c5; /* lines */
+  --color-brand-300: #c9c2b4;
+  --color-brand-400: #8c8576;
+  --color-brand-500: #5f5a50;
+  --color-brand-600: #141413; /* primary buttons */
+  --color-brand-700: #141413; /* links, active text */
+  --color-brand-800: #000000;
+  --color-brand-900: #000000;
+  --color-accent: #f3eee3;
+  --color-cream: #f3eee3; /* page background */
+  --color-cream-200: #ddd5c5; /* card borders */
+  --color-ink: #141413;
+  --color-ink-800: #26251f; /* sidebar hover */
+  --color-ink-700: #2b2a24; /* sidebar active */
+  --color-white: #faf7f0; /* cards, panels */
+
+  --color-surface: #faf7f0;
+  --color-field: #fffdf8; /* inputs */
+  --color-sunken: #e8e1d3;
+  --color-selected: #ede6d7;
+  --color-line: #ddd5c5;
+  --color-line-soft: #e8e1d3;
+  --color-muted: #5f5a50;
+  --color-subtle: #8c8576;
+  --color-on-dark: #f3eee3;
+  --color-on-dark-muted: #c9c2b4;
+  --color-bad: #a3271f;
+  --color-bad-tint: #f6e3df;
+  --color-warn: #8a5300;
+  --color-warn-tint: #f4ead8;
+  --color-good: #2e6b3a;
+  --color-good-tint: #e6efe4;
+  --color-low: #b0705a; /* projects under 50% */
+
+  --color-slate-50: #f6f2ea;
+  --color-slate-100: #ede6d7;
+  --color-slate-200: #e8e1d3;
+  --color-slate-300: #ddd5c5;
+  --color-slate-400: #8c8576;
+  --color-slate-500: #5f5a50;
+  --color-slate-600: #4a463e;
+  --color-slate-700: #2e2c27;
+  --color-slate-800: #1e1d1a;
+  --color-slate-900: #141413;
+
+  --font-sans: var(--font-inter), "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-serif), "Instrument Serif", ui-serif, Georgia, serif;
 }
 
 body {
-  @apply bg-cream text-slate-800 antialiased;
+  @apply bg-cream text-ink antialiased;
+  font-size: 14px;
+  /* Instrument Serif has one weight: never fake a bold. */
+  font-synthesis-weight: none;
 }
 
-h1,
-h2 {
-  @apply font-display;
+h1 {
+  @apply font-display font-normal;
 }
 
 .input {
-  @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100;
+  @apply w-full rounded-[10px] border border-line bg-field px-3 py-2.5 text-sm text-ink outline-none placeholder:text-subtle focus:border-ink focus:ring-2 focus:ring-sunken;
 }
 
 .label {
-  @apply mb-1 block text-xs font-medium text-slate-600;
+  @apply mb-1.5 block text-[13px] text-muted;
 }
 
 /* Sidebar logo, a 10-second loop: letter hop, then light sweep. The card itself stays still. */

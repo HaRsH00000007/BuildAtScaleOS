@@ -1,6 +1,8 @@
 "use client";
 
+import { useActionState, useState } from "react";
 import { ActionForm, Field, SubmitButton } from "@/components/forms";
+import { buttonClass, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
 
 type Org = { name: string; taskApprovalRequired: boolean; autoApproveTasks: boolean; autoApproveMaxHours: string };
@@ -74,5 +76,59 @@ export function RoleForm({
         );
       }}
     </ActionForm>
+  );
+}
+
+type Profile = { phone: string | null; morningSummary: "WHATSAPP" | "EMAIL" | "OFF"; notifyMe: boolean; calendarSync: boolean };
+
+/** Settings › Profile and notifications (UI handoff). The choices are stored now; reminders go out once WhatsApp and
+ * Google Calendar are connected. */
+export function ProfileForm({ action, profile }: { action: (s: ActionState, f: FormData) => Promise<ActionState>; profile: Profile }) {
+  const [saves, setSaves] = useState(0);
+  const [state, formAction, pending] = useActionState(async (prev: ActionState, formData: FormData) => {
+    const result = await action(prev, formData);
+    if (!result.error) setSaves((n) => n + 1);
+    return result;
+  }, {});
+  const [summary, setSummary] = useState(profile.morningSummary);
+  return (
+    <form action={formAction} className="max-w-xl space-y-5">
+      <Field label="WhatsApp number" name="phone" error={state.fieldErrors?.phone}>
+        <input id="phone" name="phone" defaultValue={profile.phone ?? ""} placeholder="+91 98xxx xxxxx" className="input" />
+      </Field>
+      <fieldset>
+        <legend className="label">Morning summary</legend>
+        <input type="hidden" name="morningSummary" value={summary} />
+        <div className="inline-flex flex-wrap rounded-full bg-sunken p-1">
+          {(
+            [
+              ["WHATSAPP", "WhatsApp at 9:00 AM"],
+              ["EMAIL", "Email at 9:00 AM"],
+              ["OFF", "Off"],
+            ] as const
+          ).map(([value, label]) => (
+            <button key={value} type="button" aria-pressed={summary === value} onClick={() => setSummary(value)} className={cx("h-9 rounded-full px-4 text-sm", summary === value ? "bg-ink text-on-dark" : "text-muted hover:text-ink")}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <label className="flex items-start gap-2.5 text-sm text-ink">
+        <input type="checkbox" name="notifyMe" defaultChecked={profile.notifyMe} className="mt-0.5 size-4 accent-ink" />
+        Notify me when I&apos;m assigned, asked for changes, or a review waits on me
+      </label>
+      <label className="flex items-start gap-2.5 text-sm text-ink">
+        <input type="checkbox" name="calendarSync" defaultChecked={profile.calendarSync} className="mt-0.5 size-4 accent-ink" />
+        Sync my due dates to Google Calendar
+      </label>
+      <p className="text-xs text-muted">Your choices are saved now. Messages and calendar entries start once WhatsApp and Google Calendar are connected.</p>
+      {state.error && <p className="text-sm text-bad">{state.error}</p>}
+      <div className="flex items-center gap-3">
+        <button type="submit" disabled={pending} className={buttonClass("primary")}>
+          {pending ? "Saving…" : "Save changes"}
+        </button>
+        {saves > 0 && !pending && !state.error && <span className="text-sm text-good">Saved</span>}
+      </div>
+    </form>
   );
 }

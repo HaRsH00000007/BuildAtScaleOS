@@ -5,7 +5,7 @@ import { visibleNav } from "./nav";
 describe("visibleNav", () => {
   it("shows an employee the shared Ops screens without admin or manager screens", () => {
     const labels = visibleNav(DEFAULT_ROLES.Employee!.permissions).map((i) => i.label);
-    expect(labels).toEqual(["Projects", "Task Pipeline", "My Tasks", "Daily Desk", "Delivery Canvas", "Performance"]);
+    expect(labels).toEqual(["Projects", "Tasks", "My Tasks", "Daily Desk", "Delivery Canvas", "Performance", "Settings"]);
   });
   it("moves a section heading to the first visible item", () => {
     const items = visibleNav(DEFAULT_ROLES.Employee!.permissions);
@@ -16,5 +16,13 @@ describe("visibleNav", () => {
     const items = visibleNav(DEFAULT_ROLES.Management!.permissions);
     expect(items).toHaveLength(13);
     expect(items.filter((i) => i.section).map((i) => i.section)).toEqual(["Ops Tracker", "Admin"]);
+  });
+});
+
+describe("pipeline-only sidebar (UI handoff)", () => {
+  it("shows employees Tasks and Settings, and admins Clients & Projects too", async () => {
+    const { PIPELINE_ONLY_NAV } = await import("./nav");
+    expect(visibleNav(DEFAULT_ROLES.Employee!.permissions, PIPELINE_ONLY_NAV).map((i) => i.label)).toEqual(["Tasks", "Settings"]);
+    expect(visibleNav(DEFAULT_ROLES.Management!.permissions, PIPELINE_ONLY_NAV).map((i) => i.label)).toEqual(["Tasks", "Clients & Projects", "Settings"]);
   });
 });

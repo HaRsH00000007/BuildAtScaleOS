@@ -8,7 +8,7 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider  = "postgresql"
   url       = env("DATABASE_URL")
   // Migrations need a direct connection; on Supabase DATABASE_URL is the pooled one (port 6543). Locally both are the same.
   directUrl = env("DIRECT_URL")
@@ -55,9 +55,25 @@ model User {
   workstreams    WorkstreamMember[]
   taskEvents     TaskEvent[]
   timeEntries    TimeEntry[]
+  clientsLed     Client[]              @relation("ClientAccountLead")
+  roundsSent     ReviewRound[]         @relation("RoundSubmitter")
+  roundsDecided  ReviewRound[]         @relation("RoundDecider")
+  taskComments   TaskComment[]
+
+  // Profile and notifications (Settings › Profile). `phone` doubles as the WhatsApp number. Stored now; reminders are
+  // sent once the WhatsApp and Google Calendar integrations are connected.
+  morningSummary NotifyChannel @default(OFF)
+  notifyMe       Boolean       @default(true)
+  calendarSync   Boolean       @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+enum NotifyChannel {
+  WHATSAPP
+  EMAIL
+  OFF
 }
 
 enum UserStatus {
@@ -101,15 +117,50 @@ model TaskType {
 // ---------- Clients & projects ----------
 
 model Client {
-  id          String    @id @default(cuid())
-  name        String    @unique
-  contactName String?
-  email       String?
-  phone       String?
-  notes       String?
-  projects    Project[]
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id               String          @id @default(cuid())
+  name             String          @unique
+  code             String?         @unique // short code shown as the client's badge, e.g. BIO
+  accountLeadId    String?
+  accountLead      User?           @relation("ClientAccountLead", fields: [accountLeadId], references: [id], onDelete: SetNull)
+  // Weekly client report: how it goes out, or paused.
+  reportByEmail    Boolean         @default(true)
+  reportByWhatsapp Boolean         @default(false)
+  reportsPaused    Boolean         @default(false)
+  // Older single-contact fields, kept for existing data; contacts now live in ClientContact.
+  contactName      String?
+  email            String?
+  phone            String?
+  notes            String?
+  contacts         ClientContact[]
+  projects         Project[]
+  sharedProjects   ProjectClient[]
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+}
+
+model ClientContact {
+  id         String   @id @default(cuid())
+  clientId   String
+  client     Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name       String
+  role       String?
+  email      String?
+  whatsapp   String?
+  getsReport Boolean  @default(true)
+  createdAt  DateTime @default(now())
+
+  @@index([clientId])
+}
+
+// Further clients of a project shared between clients. Project.clientId stays the main client.
+model ProjectClient {
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  clientId  String
+  client    Client  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, clientId])
+  @@index([clientId])
 }
 
 // Harmony's "Project Type". RETAINER: value is the monthly fee. PROJECT: total contract value. PAY_AS_YOU_GO: value is an
@@ -149,6 +200,7 @@ model Project {
   timeEntries    TimeEntry[]
   financeEntries ProjectFinanceEntry[]
   workstreams    Workstream[]
+  otherClients   ProjectClient[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -227,6 +279,7 @@ enum TaskStatus {
   ON_HOLD
   REJECTED
   DECLINED
+  CLIENT_REVIEW // the reviewer passed it on for the client's sign-off
 }
 
 enum Priority {
@@ -237,50 +290,54 @@ enum Priority {
 }
 
 model Task {
-  id             String       @id @default(cuid())
+  id                   String        @id @default(cuid())
   // Code comes from a database sequence so every way of creating a task gets one.
-  code           String       @unique @default(dbgenerated("('TSK-'::text || lpad((nextval('task_code_seq'::regclass))::text, 3, '0'::text))"))
-  title          String
-  description    String?
-  projectId      String
-  project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  taskTypeId     String?
-  taskType       TaskType?    @relation(fields: [taskTypeId], references: [id], onDelete: SetNull)
-  workstreamId   String?
-  workstream     Workstream?  @relation(fields: [workstreamId], references: [id], onDelete: SetNull)
-  assigneeId     String
-  assignee       User         @relation("TaskAssignee", fields: [assigneeId], references: [id])
-  assignedById   String
-  assignedBy     User         @relation("TaskAssigner", fields: [assignedById], references: [id])
-  status         TaskStatus   @default(PIPELINE)
-  priority       Priority     @default(NORMAL)
-  assignedDate   DateTime     @default(now())
-  deadline       DateTime?
-  deadlineTime   String? // the sheet's "Assigned Deadline (time)", "HH:MM" in the org's time zone; deadline stays a calendar date
-  committedDate  DateTime? // the sheet's "Editor Committed Date": the day the editor promises delivery (calendar date, UTC midnight)
-  committedTime  String? // the sheet's "Editor Committed Time", "HH:MM"
-  previewLink    String? // the sheet's "Preview Link": where the work can be seen
-  firstSubmittedDate DateTime? // the sheet's "1st Submission Date" (calendar date); stamped on the first Complete, editable
-  firstSubmittedTime String? // the sheet's "1st Submission Time", "HH:MM"
-  completedDate  DateTime?
-  startedAt      DateTime? // running timer while In Progress; stints are saved as TimeEntry rows
-  estimatedHours Decimal?     @db.Decimal(8, 2)
-  reviewerId     String?
-  reviewer       User?        @relation("TaskReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
-  startDate      DateTime? // first time the task went In Progress; unlike startedAt it is never cleared
-  underReviewAt  DateTime? // when the task last entered Pending Approval
-  reviewCount    Int          @default(0) // approvals given
-  revisionCount  Int          @default(0) // times a reviewer sent it back (Reject)
-  reopenCount    Int          @default(0) // times a completed task was reopened (Revert)
-  blockerTypeId  String?
-  blockerType    BlockerType? @relation(fields: [blockerTypeId], references: [id], onDelete: SetNull)
-  blockerNote    String?
-  clientAction   String? // what the client must do to unblock (feeds the Client RPA "Action" table)
-  notes          String? // the sheet's "Notes / Remarks": running remarks on the work, unlike the fixed description
-  timeEntries    TimeEntry[]
-  events         TaskEvent[]
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  code                 String        @unique @default(dbgenerated("('TSK-'::text || lpad((nextval('task_code_seq'::regclass))::text, 3, '0'::text))"))
+  title                String
+  description          String?
+  projectId            String
+  project              Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  taskTypeId           String?
+  taskType             TaskType?     @relation(fields: [taskTypeId], references: [id], onDelete: SetNull)
+  workstreamId         String?
+  workstream           Workstream?   @relation(fields: [workstreamId], references: [id], onDelete: SetNull)
+  assigneeId           String
+  assignee             User          @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  assignedById         String
+  assignedBy           User          @relation("TaskAssigner", fields: [assignedById], references: [id])
+  status               TaskStatus    @default(PIPELINE)
+  priority             Priority      @default(NORMAL)
+  assignedDate         DateTime      @default(now())
+  deadline             DateTime?
+  deadlineTime         String? // the sheet's "Assigned Deadline (time)", "HH:MM" in the org's time zone; deadline stays a calendar date
+  committedDate        DateTime? // the sheet's "Editor Committed Date": the day the editor promises delivery (calendar date, UTC midnight)
+  committedTime        String? // the sheet's "Editor Committed Time", "HH:MM"
+  previewLink          String? // the sheet's "Preview Link": where the work can be seen
+  firstSubmittedDate   DateTime? // the sheet's "1st Submission Date" (calendar date); stamped on the first Complete, editable
+  firstSubmittedTime   String? // the sheet's "1st Submission Time", "HH:MM"
+  completedDate        DateTime?
+  startedAt            DateTime? // running timer while In Progress; stints are saved as TimeEntry rows
+  estimatedHours       Decimal?      @db.Decimal(8, 2)
+  reviewerId           String?
+  reviewer             User?         @relation("TaskReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  startDate            DateTime? // first time the task went In Progress; unlike startedAt it is never cleared
+  underReviewAt        DateTime? // when the task last entered Pending Approval
+  reviewCount          Int           @default(0) // approvals given
+  revisionCount        Int           @default(0) // times a reviewer sent it back (Reject)
+  reopenCount          Int           @default(0) // times a completed task was reopened (Revert)
+  blockerTypeId        String?
+  blockerType          BlockerType?  @relation(fields: [blockerTypeId], references: [id], onDelete: SetNull)
+  blockerNote          String?
+  clientAction         String? // what the client must do to unblock (feeds the Client RPA "Action" table)
+  notes                String? // the sheet's "Notes / Remarks": running remarks on the work, unlike the fixed description
+  assetFormat          String? // one of the AssetFormat names (e.g. "9:16 Short/Reel"), stored as text
+  hideFromClientReport Boolean       @default(false)
+  timeEntries          TimeEntry[]
+  events               TaskEvent[]
+  reviewRounds         ReviewRound[]
+  comments             TaskComment[]
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
 
   @@index([projectId])
   @@index([assigneeId, status])
@@ -320,6 +377,51 @@ model TaskEvent {
   createdAt  DateTime      @default(now())
 
   @@index([taskId, createdAt])
+}
+
+enum ReviewOutcome {
+  APPROVED
+  CHANGES // the reviewer requested changes
+  CLIENT_REVIEW // passed on to the client
+}
+
+// One submission for review: what was sent (link, what changed) and the reviewer's answer.
+model ReviewRound {
+  id            String         @id @default(cuid())
+  taskId        String
+  task          Task           @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  round         Int
+  link          String?
+  note          String? // "What changed"
+  submittedById String
+  submittedBy   User           @relation("RoundSubmitter", fields: [submittedById], references: [id])
+  submittedAt   DateTime       @default(now())
+  outcome       ReviewOutcome?
+  feedback      String?
+  decidedById   String?
+  decidedBy     User?          @relation("RoundDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decidedAt     DateTime? // the reviewer's first answer; a later client decision keeps it
+
+  @@unique([taskId, round])
+}
+
+model TaskComment {
+  id        String   @id @default(cuid())
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([taskId, createdAt])
+}
+
+// Settings › Lists: the asset formats offered on the task form.
+model AssetFormat {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
 }
 
 // Hours a user spent on a task (timer stints and manual entries).

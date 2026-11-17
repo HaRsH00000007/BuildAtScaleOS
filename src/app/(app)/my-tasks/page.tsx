@@ -14,11 +14,12 @@ import { allowedCommands, COMMAND_LABEL, type TaskStatus } from "@/lib/tasks";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
 import { deleteTask, transitionTask } from "./actions";
 
-const COLUMNS: TaskStatus[] = ["PIPELINE", "IN_PROGRESS", "PENDING_APPROVAL", "COMPLETED", "ON_HOLD", "REJECTED", "DECLINED"];
+const COLUMNS: TaskStatus[] = ["PIPELINE", "IN_PROGRESS", "PENDING_APPROVAL", "CLIENT_REVIEW", "COMPLETED", "ON_HOLD", "REJECTED", "DECLINED"];
 const COLUMN_TINT: Record<TaskStatus, string> = {
   PIPELINE: "bg-slate-50",
   IN_PROGRESS: "bg-amber-50",
   PENDING_APPROVAL: "bg-sky-50",
+  CLIENT_REVIEW: "bg-orange-50",
   COMPLETED: "bg-emerald-50",
   ON_HOLD: "bg-orange-50",
   REJECTED: "bg-rose-50",

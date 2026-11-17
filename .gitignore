@@ -72,6 +72,7 @@ dist/
 build/
 out/
 .next/
+.next-test/
 .nuxt/
 .output/
 .svelte-kit/

@@ -3,13 +3,16 @@ import type { Prisma } from "@prisma/client";
 import { currentMonth, monthLabel, monthRange, shiftMonth } from "./format";
 import { isOpen, PIPELINE_STATUSES, PRIORITIES, type Priority } from "./ops-metrics";
 import { todayUtc } from "./org";
+import { isChip, type Chip, type Scope } from "./task-chips";
 import type { TaskStatus } from "./tasks";
 
-// Filters for the Ops Tracker Task Pipeline, read from the URL so views can be shared and exported as CSV.
-// Plan v2: everyone with ops.view sees every task, so there is no scope filter.
+// Filters for the Tasks screen, read from the URL so views can be shared and exported as CSV. Everyone with ops.view
+// may see every task; Just me / Everyone and the chips (task-chips.ts) only narrow the view.
 
 export type PipelineFilters = {
   month: string; // YYYY-MM or "all"
+  scope: Scope; // Just me (default) or Everyone; picking a person (assignee) overrides it
+  chip?: Chip; // Open by default; none when a status is picked under More filters
   q?: string;
   client?: string;
   project?: string;
@@ -34,8 +37,12 @@ export const PIPELINE_SORTS: Record<string, { label: string; orderBy: Prisma.Tas
 const oneOf = <T extends string>(list: readonly T[], v: string | undefined) => (list.includes(v as T) ? (v as T) : undefined);
 
 export function readPipelineFilters(params: Record<string, string | undefined>): PipelineFilters {
+  const status = oneOf(PIPELINE_STATUSES, params.status);
+  const overdue = params.overdue === "1";
   return {
     month: params.month === "all" ? "all" : /^\d{4}-\d{2}$/.test(params.month ?? "") ? params.month! : currentMonth(),
+    scope: params.scope === "all" || params.assignee ? "all" : "mine",
+    chip: isChip(params.chip) ? params.chip : status || overdue || params.chip === "any" ? undefined : "open",
     q: params.q?.trim() || undefined,
     client: params.client || undefined,
     project: params.project || undefined,
@@ -43,8 +50,8 @@ export function readPipelineFilters(params: Record<string, string | undefined>):
     reviewer: params.reviewer || undefined,
     priority: oneOf(PRIORITIES, params.priority),
     blocker: params.blocker || undefined,
-    status: oneOf(PIPELINE_STATUSES, params.status),
-    overdue: params.overdue === "1",
+    status,
+    overdue,
     sort: params.sort && PIPELINE_SORTS[params.sort] ? params.sort : "due",
   };
 }
@@ -70,7 +77,7 @@ export function pipelineWhere(f: PipelineFilters, { withStatus = true } = {}): P
   const and: Prisma.TaskWhereInput[] = [];
   if (f.month !== "all") and.push(dueMonthWhere(f.month));
   if (f.q) and.push({ OR: [{ title: { contains: f.q, mode: "insensitive" } }, { code: { contains: f.q, mode: "insensitive" } }, { description: { contains: f.q, mode: "insensitive" } }] });
-  if (f.client) and.push({ project: { clientId: f.client } });
+  if (f.client) and.push({ project: { OR: [{ clientId: f.client }, { otherClients: { some: { clientId: f.client } } }] } });
   if (f.project) and.push({ projectId: f.project });
   if (f.assignee) and.push({ assigneeId: f.assignee });
   if (f.reviewer) and.push({ reviewerId: f.reviewer });

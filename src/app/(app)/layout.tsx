@@ -1,30 +1,29 @@
 import { Sidebar } from "@/components/sidebar";
-import { Avatar } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
+import { db } from "@/lib/db";
 import { pipelineOnly } from "@/lib/deploy";
 import { NAV, PIPELINE_ONLY_NAV, visibleNav } from "@/lib/nav";
 import { getOrgSettings } from "@/lib/org";
 import { logout } from "../login/actions";
 
+// The handoff's frame: black sidebar with the signed-in person at its foot, cream page. No top bar.
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
-  const org = await getOrgSettings();
+  const [org, openTasks] = await Promise.all([
+    getOrgSettings(),
+    // The Tasks count: my open work.
+    db.task.count({ where: { assigneeId: user.id, status: { notIn: ["COMPLETED", "DECLINED"] } } }),
+  ]);
   return (
     <div className="flex h-screen">
-      <Sidebar items={visibleNav(user.permissions, pipelineOnly() ? PIPELINE_ONLY_NAV : NAV)} orgName={org.name} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-end gap-3 border-b border-ink-800 bg-ink px-6 py-3 text-white">
-          <div className="text-right">
-            <div className="text-sm font-medium">{user.name}</div>
-            <div className="text-xs text-zinc-400">{user.roleName}</div>
-          </div>
-          <Avatar name={user.name} />
-          <form action={logout}>
-            <button className="rounded-full bg-cream px-3 py-1 text-sm font-bold text-ink hover:bg-white">Sign out</button>
-          </form>
-        </header>
-        <main className="flex-1 overflow-y-auto p-6">{children}</main>
-      </div>
+      <Sidebar
+        items={visibleNav(user.permissions, pipelineOnly() ? PIPELINE_ONLY_NAV : NAV)}
+        orgName={org.name}
+        counts={{ tasks: openTasks }}
+        user={{ name: user.name, detail: user.designation ?? user.roleName }}
+        signOut={logout}
+      />
+      <main className="min-w-0 flex-1 overflow-y-auto px-8 py-7">{children}</main>
     </div>
   );
 }

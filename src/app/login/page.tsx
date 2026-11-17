@@ -1,27 +1,22 @@
 import { redirect } from "next/navigation";
-import { Wordmark } from "@/components/brand";
 import { getCurrentUser } from "@/lib/auth";
 import { LoginForm } from "./login-form";
 
+// The handoff's Sign in card (SignIn.html). Accounts and passwords are still created by an admin in Settings › Team
+// and roles, so the card keeps email and password instead of Google sign-in.
 export default async function LoginPage() {
   if (await getCurrentUser()) redirect("/");
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-8 bg-black p-4">
-      <div className="text-center">
-        <p className="font-display text-4xl font-bold tracking-tight text-white sm:text-5xl">
-          Build Strong <span className="mx-2 text-zinc-600">|</span> Scale Fast
-        </p>
-        <p className="mt-3 text-zinc-300">
-          Projects, tasks and <span className="text-accent">delivery</span> in one place.
-        </p>
-      </div>
-      <div className="w-full max-w-sm rounded-3xl bg-cream p-6 shadow-xl">
-        <div className="mb-6">
-          <Wordmark tone="light" className="text-2xl" />
-          <h1 className="mt-3 text-xl font-semibold text-ink">Sign in</h1>
-          <p className="text-sm text-slate-500">Use your work email.</p>
+    <main className="flex min-h-screen items-center justify-center bg-ink p-4">
+      <div className="w-full max-w-[420px] rounded-[20px] bg-cream p-9">
+        <div className="flex items-center gap-2.5">
+          <span className="font-display flex h-8 w-8 items-center justify-center rounded-lg bg-ink text-xl leading-none text-on-dark">b</span>
+          <span className="text-sm font-semibold text-ink">Buildatscale OS</span>
         </div>
+        <h1 className="mt-6 text-[40px] leading-none text-ink">Sign in</h1>
+        <p className="mt-2 mb-6 text-sm text-muted">Use your work email and the password your admin gave you.</p>
         <LoginForm />
+        <p className="mt-5 text-xs text-muted">No account yet? Ask an admin to add you in Settings, Team and roles.</p>
       </div>
     </main>
   );

@@ -15,7 +15,8 @@ describe("task workflow (matches demo board buttons)", () => {
   it("assigner buttons per column", () => {
     expect(allowedCommands("PIPELINE", assigner)).toEqual(["complete", "edit", "delete", "reassign"]);
     expect(allowedCommands("IN_PROGRESS", assigner)).toEqual(["complete", "edit", "delete"]);
-    expect(allowedCommands("PENDING_APPROVAL", assigner)).toEqual(["approve", "reject"]);
+    expect(allowedCommands("PENDING_APPROVAL", assigner)).toEqual(["approve", "reject", "client_review"]);
+    expect(allowedCommands("CLIENT_REVIEW", assigner)).toEqual(["approve", "reject"]);
     expect(allowedCommands("COMPLETED", assigner)).toEqual(["revert"]);
     expect(allowedCommands("ON_HOLD", assigner)).toEqual(["edit", "delete"]);
     expect(allowedCommands("DECLINED", assigner)).toEqual(["reassign"]);
@@ -27,6 +28,16 @@ describe("task workflow (matches demo board buttons)", () => {
     expect(applyAction("PENDING_APPROVAL", "approve", assignee)).toHaveProperty("error");
     expect(applyAction("COMPLETED", "start", assignee)).toHaveProperty("error");
     expect(allowedActions("REJECTED", assignee)).toEqual(["resume"]);
+  });
+
+  it("lets the task's reviewer decide, but not start or reopen", () => {
+    const reviewer = { isAssignee: false, isAssigner: false, isReviewer: true };
+    expect(allowedActions("PENDING_APPROVAL", reviewer)).toEqual(["approve", "reject", "client_review"]);
+    expect(applyAction("PENDING_APPROVAL", "client_review", reviewer)).toEqual({ status: "CLIENT_REVIEW" });
+    expect(applyAction("CLIENT_REVIEW", "reject", reviewer)).toEqual({ status: "REJECTED" });
+    expect(applyAction("CLIENT_REVIEW", "client_review", reviewer)).toHaveProperty("error");
+    expect(allowedActions("COMPLETED", reviewer)).toEqual([]);
+    expect(allowedActions("PENDING_APPROVAL", assignee)).toEqual([]);
   });
 
   it("measures timer stints in hours, capped at 24", () => {

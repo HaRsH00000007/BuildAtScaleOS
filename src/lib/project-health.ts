@@ -55,15 +55,17 @@ export function projectHealth(input: {
 }
 
 // Tasks Status ring: one slice per status, in workflow order. Colours are the app's status colours.
-export const STATUS_ORDER: TaskStatus[] = ["COMPLETED", "IN_PROGRESS", "PENDING_APPROVAL", "PIPELINE", "ON_HOLD", "REJECTED", "DECLINED"];
+export const STATUS_ORDER: TaskStatus[] = ["COMPLETED", "IN_PROGRESS", "PENDING_APPROVAL", "CLIENT_REVIEW", "PIPELINE", "ON_HOLD", "REJECTED", "DECLINED"];
+// Warm palette of the UI handoff (tokens.css): green done, ink/amber work in flight, red blocked.
 export const STATUS_COLOR: Record<TaskStatus, string> = {
-  COMPLETED: "#10b981",
-  IN_PROGRESS: "#f59e0b",
-  PENDING_APPROVAL: "#38bdf8",
-  PIPELINE: "#2584fc",
-  ON_HOLD: "#a1a1aa",
-  REJECTED: "#f43f5e",
-  DECLINED: "#52525b",
+  COMPLETED: "#2E6B3A",
+  IN_PROGRESS: "#141413",
+  PENDING_APPROVAL: "#8A5300",
+  CLIENT_REVIEW: "#B0705A",
+  PIPELINE: "#8C8576",
+  ON_HOLD: "#A3271F",
+  REJECTED: "#D9A66B",
+  DECLINED: "#C9C2B4",
 };
 
 export function statusBreakdown(counts: { status: TaskStatus; count: number }[]) {

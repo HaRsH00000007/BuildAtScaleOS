@@ -1,11 +1,13 @@
 // Display labels. Task states use the platform's wording (verified on the Work In Harmony demo).
+// The UI handoff's names (buildatscale-os-ui.zip) for the same statuses; used across the app.
 export const TASK_STATUS_LABEL = {
-  PIPELINE: "In Pipeline",
+  PIPELINE: "Backlog",
   IN_PROGRESS: "In Progress",
-  PENDING_APPROVAL: "Pending Approval",
-  COMPLETED: "Completed",
-  ON_HOLD: "On Hold",
-  REJECTED: "Rejected",
+  PENDING_APPROVAL: "Under Review",
+  CLIENT_REVIEW: "Client Review",
+  REJECTED: "Revisions",
+  ON_HOLD: "On hold",
+  COMPLETED: "Done",
   DECLINED: "Declined",
 } as const;
 

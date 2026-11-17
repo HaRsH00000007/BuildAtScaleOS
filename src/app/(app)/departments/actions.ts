@@ -22,6 +22,7 @@ async function save(write: () => Promise<unknown>) {
     throw err;
   }
   revalidatePath("/departments");
+  revalidatePath("/settings");
 }
 
 export async function addDepartment(formData: FormData) {

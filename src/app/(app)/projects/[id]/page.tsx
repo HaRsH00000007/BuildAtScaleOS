@@ -2,25 +2,33 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { InlineAction } from "@/components/forms";
 import { MonthPicker } from "@/components/month-picker";
-import { Avatar, cx } from "@/components/ui";
+import { Card, cx, Dot, LinkButton, PageHeader, Segmented, Tile } from "@/components/ui";
 import { can, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { PIPELINE_HOME, pipelineOnly } from "@/lib/deploy";
 import { computeFinancials, formatINR, isMonthScoped } from "@/lib/finance";
-import { formatDate, formatPct, monthLabel } from "@/lib/format";
+import { formatPct, monthLabel } from "@/lib/format";
 import { BILLING_LABEL } from "@/lib/labels";
+import { completionPct, dueText, isOpen, PIPELINE_STATUS_LABEL, PIPELINE_STATUSES, sheetSla, dayIn, dateDay, type DueTone } from "@/lib/ops-metrics";
 import { PORTFOLIO_STATUS_LABEL } from "@/lib/ops-portfolio";
+import { TIME_ZONE } from "@/lib/org";
 import { canManageProject, canSeeProjectFinance, canViewProject, loadFinanceTotals } from "@/lib/projects";
+import { when } from "@/components/task-sections";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
 import { deleteProject } from "../actions";
-import { navParams, ProjectNavigator, ProjectTile, readNavigator } from "../navigator";
+import { navParams, readNavigator } from "../navigator";
 import { ExpensesTab, MembersTab, OverviewTab, PLACEHOLDER_TABS, PlaceholderTab, TAB_LABEL, TABS, TasksTab, type Tab } from "../workspace-tabs";
 import { WorkstreamDialog, WorkstreamIntro } from "../workspace-forms";
 
-// Harmony project workspace: project list on the left; header (name, badges, client, start, managers, members),
-// KPI strip, Workstreams band, tab bar and the active tab on the right.
+// Project page (UI handoff: Project.html): breadcrumb, header with client chips, lead, dates and status; progress with
+// Open / Overdue / On-time / Avg revisions and counts by stage; the task list (Open / Done) beside the client card and
+// recent activity. The workspace below keeps finance, workstreams, members and the other tabs.
 
-export default async function ProjectWorkspacePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SearchParams }) {
+const DUE_TEXT: Record<DueTone, string> = { red: "text-bad", amber: "text-warn", ink: "text-ink", grey: "text-muted", green: "text-good" };
+const DUE_DOT: Record<DueTone, string> = { red: "bg-bad", amber: "bg-warn", ink: "bg-ink", grey: "bg-subtle", green: "bg-good" };
+const shortDay = (d: Date | null) => (d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : null);
+
+export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SearchParams }) {
   const user = await requireUser();
   if (pipelineOnly() && !can(user, "projects.manage")) redirect(PIPELINE_HOME);
   const { id } = await params;
@@ -29,229 +37,330 @@ export default async function ProjectWorkspacePage({ params, searchParams }: { p
   const project = await db.project.findUnique({
     where: { id },
     include: {
-      client: { select: { name: true } },
+      client: { select: { id: true, name: true, code: true, contacts: { select: { name: true }, orderBy: { createdAt: "asc" } } } },
+      otherClients: { select: { client: { select: { id: true, name: true, code: true, contacts: { select: { name: true }, orderBy: { createdAt: "asc" } } } } } },
       members: {
         orderBy: [{ role: "desc" }, { user: { name: "asc" } }],
         include: { user: { select: { id: true, name: true, designation: true, department: { select: { name: true } } } } },
       },
       workstreams: { orderBy: { createdAt: "asc" }, include: { _count: { select: { tasks: true, members: true } } } },
+      tasks: {
+        orderBy: [{ deadline: { sort: "asc", nulls: "last" } }, { code: "asc" }],
+        select: {
+          id: true,
+          code: true,
+          title: true,
+          status: true,
+          deadline: true,
+          deadlineTime: true,
+          completedDate: true,
+          assignedDate: true,
+          firstSubmittedDate: true,
+          firstSubmittedTime: true,
+          revisionCount: true,
+          assignee: { select: { name: true } },
+          blockerType: { select: { name: true } },
+        },
+      },
     },
   });
   if (!project) notFound();
 
+  const now = new Date();
+  const today = dayIn(now, TIME_ZONE);
   const { month } = readNavigator(sp);
   const tab: Tab = TABS.includes(sp.tab as Tab) ? (sp.tab as Tab) : "overview";
-  const [manage, showFinance] = await Promise.all([canManageProject(user, id), canSeeProjectFinance(user, id)]);
+  const [manage, showFinance, events] = await Promise.all([
+    canManageProject(user, id),
+    canSeeProjectFinance(user, id),
+    db.taskEvent.findMany({ where: { task: { projectId: id } }, orderBy: { createdAt: "desc" }, take: 6, include: { user: { select: { name: true } }, task: { select: { code: true } } } }),
+  ]);
   const finance = showFinance ? computeFinancials({ value: Number(project.value), ...(await loadFinanceTotals(project, month)) }) : null;
-  const managers = project.members.filter((m) => m.role === "MANAGER");
-  const others = project.members.filter((m) => m.role === "MEMBER");
+  const lead = project.members.find((m) => m.role === "MANAGER")?.user.name;
   const memberOptions = project.members.map((m) => ({ id: m.user.id, name: m.user.name }));
+  const clients = [project.client, ...project.otherClients.map((o) => o.client)];
 
-  const here = (o: Record<string, string | undefined>) => withParams(`/projects/${id}`, { ...navParams(sp), tab: sp.tab, ws: sp.ws }, o);
+  // Progress figures.
+  const counted = project.tasks.filter((t) => t.status !== "DECLINED");
+  const done = counted.filter((t) => t.status === "COMPLETED");
+  const open = counted.filter((t) => t.status !== "COMPLETED");
+  const pct = completionPct(project.tasks);
+  const overdue = project.tasks.filter((t) => isOpen(t.status) && t.deadline && dateDay(t.deadline) < today).length;
+  let onTime = 0;
+  let late = 0;
+  for (const t of project.tasks) {
+    const sla = sheetSla(t, now, TIME_ZONE);
+    if (sla === "ON_TIME") onTime++;
+    if (sla === "LATE") late++;
+  }
+  const avgRevisions = done.length ? done.reduce((s, t) => s + t.revisionCount, 0) / done.length : null;
+  const daysLeft = project.endDate ? Math.round((Date.parse(`${dateDay(project.endDate)}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000) : null;
+  const byStage = PIPELINE_STATUSES.map((s) => ({ s, n: project.tasks.filter((t) => t.status === s).length })).filter((x) => x.n > 0);
+
+  const listDone = sp.list === "done";
+  const listed = listDone ? done : open;
+  const here = (o: Record<string, string | undefined>) => withParams(`/projects/${id}`, { ...navParams(sp), tab: sp.tab, ws: sp.ws, list: sp.list }, o);
+  const newTaskHref = withParams("/ops/pipeline", {}, { new: "1", projectId: id, month: "all", project: id, scope: "all" });
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[330px_minmax(0,1fr)]">
-      <ProjectNavigator user={user} params={sp} selectedId={id} selectedName={project.name} />
-
-      <div className="min-w-0 space-y-4">
-        {/* Header, KPI strip and Workstreams band form one block, as in Harmony. */}
-        <section className="overflow-hidden rounded-2xl border border-brand-100 bg-brand-50">
-          <div className="p-5">
-            <div className="flex flex-wrap items-start gap-4">
-              <ProjectTile name={project.name} size="lg" />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">{project.name}</h2>
-                  <Pill tone={project.isBillable ? "slate" : "muted"}>{project.isBillable ? "Billable" : "Non-billable"}</Pill>
-                  <Pill tone="brand">{BILLING_LABEL[project.billingType]}</Pill>
-                  <Pill tone={project.status === "ACTIVE" ? "green" : project.status === "COMPLETED" ? "green" : "amber"}>
-                    {project.status === "ACTIVE" ? "✓ " : ""}
-                    {PORTFOLIO_STATUS_LABEL[project.status]}
-                  </Pill>
-                  {project.isPublic && <Pill tone="slate">Public</Pill>}
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-slate-600">
-                  <span>{project.client.name}</span>
-                  <span className="text-slate-300">|</span>
-                  <span>📅 Started {formatDate(project.startDate)}</span>
-                  {project.code && (
-                    <>
-                      <span className="text-slate-300">|</span>
-                      <span className="font-mono text-xs">{project.code}</span>
-                    </>
-                  )}
-                  <span className="text-slate-300">|</span>
-                  <span className="flex items-center gap-2">
-                    Managers <People names={managers.map((m) => m.user.name)} />
-                  </span>
-                </div>
-                <div className="mt-2 flex items-center gap-2 text-sm text-slate-600">
-                  Members <People names={others.map((m) => m.user.name)} />
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <MonthPicker month={month} hrefFor={(m) => here({ month: m })} />
-                <details className="relative">
-                  <summary className="flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-lg border border-slate-300 bg-white text-lg text-slate-600 hover:text-ink" aria-label="More actions">
-                    ⋮
-                  </summary>
-                  <div className="absolute right-0 z-20 mt-1 w-56 rounded-xl border border-cream-200 bg-white p-1.5 text-sm shadow-lg">
-                    {manage && <MenuLink href={`/projects/${id}/edit`}>Edit project</MenuLink>}
-                    <MenuLink href={`/my-tasks/new?projectId=${id}`}>New task</MenuLink>
-                    <MenuLink href={`/ops/pipeline?project=${id}&month=all`}>Open in Task Pipeline</MenuLink>
-                    {manage && (
-                      <div className="mt-1 border-t border-cream-200 px-1 pt-1.5">
-                        <InlineAction action={deleteProject} hidden={{ id }} variant="danger" confirm={`Delete ${project.name} with all its tasks, time entries and expenses?`}>
-                          Delete project
-                        </InlineAction>
-                      </div>
-                    )}
+    <div className="mx-auto max-w-[1400px] space-y-4">
+      <PageHeader
+        crumbs={
+          <>
+            <Link href="/clients?tab=projects" className="underline underline-offset-2">
+              Clients &amp; Projects
+            </Link>{" "}
+            › {project.name}
+          </>
+        }
+        title={project.name}
+        subtitle={
+          <span className="flex flex-wrap items-center gap-2">
+            {clients.map((c) => (
+              <span key={c.id} className="rounded-full bg-sunken px-2.5 py-0.5 text-[13px] text-ink">
+                {c.name}
+              </span>
+            ))}
+            <span>
+              Lead {lead ?? "not set"}
+              {" · "}started {shortDay(project.startDate)}
+              {project.endDate && ` · due ${shortDay(project.endDate)}`}
+              {" · "}
+              {PORTFOLIO_STATUS_LABEL[project.status]}
+              {project.code && ` · ${project.code}`}
+            </span>
+          </span>
+        }
+        actions={
+          <>
+            {manage && (
+              <LinkButton href={`/projects/${id}/edit`} variant="secondary">
+                Edit project
+              </LinkButton>
+            )}
+            <LinkButton href={newTaskHref}>+ Task in this project</LinkButton>
+            {manage && (
+              <details className="relative">
+                <summary className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-[10px] border border-line text-lg text-ink hover:border-ink" aria-label="More actions">
+                  ⋮
+                </summary>
+                <div className="absolute right-0 z-20 mt-1 w-56 rounded-xl border border-line bg-surface p-1.5 text-sm shadow-lg">
+                  <Link href={`/ops/pipeline?project=${id}&month=all&scope=all`} className="block rounded-lg px-3 py-2 text-ink hover:bg-sunken">
+                    Open in Tasks
+                  </Link>
+                  <div className="mt-1 border-t border-line-soft px-1 pt-1.5">
+                    <InlineAction action={deleteProject} hidden={{ id }} variant="danger" confirm={`Delete ${project.name} with all its tasks, time entries and expenses?`}>
+                      Delete project
+                    </InlineAction>
                   </div>
-                </details>
-              </div>
-            </div>
-
-            {finance && (
-              <>
-                <div className="mt-5 grid grid-cols-2 overflow-hidden rounded-xl border border-brand-100 bg-brand-100 md:grid-cols-3 xl:grid-cols-6" style={{ gap: 1 }}>
-                  <Kpi label={project.billingType === "RETAINER" ? "Project value / month" : project.billingType === "PAY_AS_YOU_GO" ? "Project value (estimate)" : "Project value"} value={formatINR(finance.value)} />
-                  <Kpi label="Other income" value={formatINR(finance.otherIncome)} />
-                  <Kpi label="Direct expenses" value={formatINR(finance.directExpenses)} />
-                  <Kpi label="Ad-hoc expenses" value={formatINR(finance.adhocExpenses)} />
-                  <Kpi label="Estimated profit" value={formatINR(finance.estimatedProfit)} hint={formatPct(finance.estimatedProfitPct)} tone={finance.estimatedProfit < 0 ? "red" : undefined} />
-                  <Kpi label="Current profit" value="—" hint="Needs cost rates" muted />
                 </div>
-                <p className="mt-2 text-xs text-slate-500">
-                  {isMonthScoped(project.billingType) ? `${monthLabel(month)} · ` : "Whole project · "}
-                  Estimated profit is before labour cost. Current profit needs people&apos;s cost rates, which BuildAtScaleOS doesn&apos;t store.
-                  {finance.value === 0 && manage && (
-                    <>
-                      {" "}
-                      <Link href={`/projects/${id}/edit`} className="text-brand-700 underline">
-                        Set the project value
-                      </Link>
-                    </>
-                  )}
-                </p>
+              </details>
+            )}
+          </>
+        }
+      />
+
+      <Card>
+        <div className="flex flex-wrap items-baseline gap-3">
+          <span className="font-display text-[44px] leading-none text-ink">{pct == null ? "—" : `${Math.round(pct)}%`}</span>
+          <span className="text-sm text-muted">
+            {done.length} of {counted.length} tasks done
+            {daysLeft != null && project.status === "ACTIVE" && ` · ${daysLeft >= 0 ? `${daysLeft} days left` : `${-daysLeft} days past due`}`}
+          </span>
+        </div>
+        <div className="mt-3 h-2 w-full rounded-full bg-sunken">
+          <div className="h-2 rounded-full bg-ink" style={{ width: `${Math.max(0, Math.min(100, pct ?? 0))}%` }} />
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Tile label="Open" value={open.length} />
+          <Tile label="Overdue" value={overdue} tone={overdue ? "red" : undefined} />
+          <Tile label="On-time" value={onTime + late ? `${Math.round((onTime / (onTime + late)) * 100)}%` : "—"} tone="amber" />
+          <Tile label="Avg revisions" value={avgRevisions == null ? "—" : avgRevisions.toFixed(1)} />
+        </div>
+        {byStage.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-[13px]">
+            <span className="font-medium text-ink">By stage</span>
+            {byStage.map(({ s, n }) => (
+              <span key={s} className="rounded-full border border-line px-2.5 py-0.5 text-muted">
+                {PIPELINE_STATUS_LABEL[s]} {n}
+              </span>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <Card
+          flush
+          title="Tasks"
+          actions={
+            <div className="w-56">
+              <Segmented
+                items={[
+                  { label: `Open · ${open.length}`, href: here({ list: undefined }), active: !listDone },
+                  { label: `Done · ${done.length}`, href: here({ list: "done" }), active: listDone },
+                ]}
+              />
+            </div>
+          }
+        >
+          {listed.length === 0 ? (
+            <p className="border-t border-line-soft px-5 py-6 text-sm text-muted">{listDone ? "Nothing done yet." : "No open tasks."}</p>
+          ) : (
+            <ul className="divide-y divide-line-soft border-t border-line-soft">
+              {listed.map((t) => {
+                const due = dueText({ ...t, blockerName: t.blockerType?.name }, now, TIME_ZONE);
+                return (
+                  <li key={t.id}>
+                    <Link href={`/ops/pipeline?task=${t.code}&month=all&scope=all&project=${id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-selected/50">
+                      <Dot className={DUE_DOT[due.tone]} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-ink">{t.title}</span>
+                        <span className="block truncate text-xs text-muted">
+                          {t.code} · {t.assignee.name} · {PIPELINE_STATUS_LABEL[t.status]}
+                          {t.revisionCount > 0 && ` · Rev ${t.revisionCount}`}
+                        </span>
+                      </span>
+                      <span className={cx("shrink-0 text-xs font-semibold", DUE_TEXT[due.tone])}>{due.label.startsWith("On track") || due.label.startsWith("Approaching") ? shortDay(t.deadline) : due.label}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+
+        <div className="space-y-4">
+          <Card title={clients.length > 1 ? "Clients" : "Client"}>
+            <ul className="space-y-3">
+              {clients.map((c) => (
+                <li key={c.id} className="flex items-center gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-ink text-[11px] font-semibold text-on-dark">{c.code ?? c.name.slice(0, 3).toUpperCase()}</span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium text-ink">{c.name}</span>
+                    <span className="block truncate text-xs text-muted">{c.contacts.map((x) => x.name).join(" · ") || "No contacts yet"}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {manage && (
+              <Link href={`/projects/${id}/edit`} className="mt-3 inline-block text-[13px] text-ink underline underline-offset-2">
+                Add another client to this project
+              </Link>
+            )}
+          </Card>
+          <Card title="Recent activity">
+            {events.length === 0 ? (
+              <p className="text-sm text-muted">Nothing yet.</p>
+            ) : (
+              <ul className="space-y-2.5 text-[13px]">
+                {events.map((e) => (
+                  <li key={e.id}>
+                    <span className="font-medium text-ink">{e.user.name}</span>{" "}
+                    <span className="text-muted">
+                      {e.kind === "STATUS" && e.toStatus ? `moved ${e.task.code} to ${PIPELINE_STATUS_LABEL[e.toStatus]}` : `updated ${e.task.code}`} · {when(e.createdAt)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </div>
+      </div>
+
+      {finance && (
+        <Card
+          title="Money"
+          actions={
+            <div className="flex items-center gap-2">
+              <span className="text-[13px] text-muted">{BILLING_LABEL[project.billingType]}</span>
+              <MonthPicker month={month} hrefFor={(m) => here({ month: m })} />
+            </div>
+          }
+        >
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+            <Tile label={project.billingType === "RETAINER" ? "Value / month" : project.billingType === "PAY_AS_YOU_GO" ? "Value (estimate)" : "Project value"} value={<span className="text-[26px]">{formatINR(finance.value)}</span>} />
+            <Tile label="Other income" value={<span className="text-[26px]">{formatINR(finance.otherIncome)}</span>} />
+            <Tile label="Direct expenses" value={<span className="text-[26px]">{formatINR(finance.directExpenses)}</span>} />
+            <Tile label="Ad-hoc expenses" value={<span className="text-[26px]">{formatINR(finance.adhocExpenses)}</span>} />
+            <Tile label="Estimated profit" value={<span className="text-[26px]">{formatINR(finance.estimatedProfit)}</span>} hint={formatPct(finance.estimatedProfitPct)} tone={finance.estimatedProfit < 0 ? "red" : undefined} />
+          </div>
+          <p className="mt-2 text-xs text-muted">
+            {isMonthScoped(project.billingType) ? `${monthLabel(month)} · ` : "Whole project · "}
+            Estimated profit is before labour cost.
+            {finance.value === 0 && manage && (
+              <>
+                {" "}
+                <Link href={`/projects/${id}/edit`} className="text-ink underline">
+                  Set the project value
+                </Link>
+              </>
+            )}
+          </p>
+        </Card>
+      )}
+
+      <section className="overflow-hidden rounded-2xl bg-ink text-on-dark">
+        <div className="flex flex-wrap items-center gap-4 px-5 py-4">
+          <h3 className="text-[15px] font-semibold">Workstreams</h3>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm">
+            {project.workstreams.length === 0 ? (
+              <span className="text-on-dark-muted">No workstreams yet. Split this project into areas such as SEO or Paid Media.</span>
+            ) : (
+              <>
+                <Link href={here({ ws: undefined })} className={cx("rounded-full border px-3 py-1", !sp.ws ? "border-on-dark text-on-dark" : "border-ink-700 text-on-dark-muted hover:text-on-dark")}>
+                  All
+                </Link>
+                {project.workstreams.map((w) => (
+                  <Link
+                    key={w.id}
+                    href={here({ ws: w.id, tab: "tasks" })}
+                    title={w.description ?? undefined}
+                    className={cx("rounded-full border px-3 py-1", sp.ws === w.id ? "border-on-dark text-on-dark" : "border-ink-700 text-on-dark-muted hover:text-on-dark")}
+                  >
+                    {w.name} <span className="text-xs opacity-70">· {w._count.tasks} tasks</span>
+                  </Link>
+                ))}
               </>
             )}
           </div>
+          {manage && <WorkstreamDialog projectId={id} members={memberOptions} currentUserId={user.id} triggerClass="h-9 rounded-[10px] bg-on-dark px-4 text-sm font-medium text-ink hover:bg-white" />}
+        </div>
+      </section>
 
-          <div className="flex flex-wrap items-center gap-4 bg-ink px-5 py-4 text-white">
-            <h3 className="font-display text-lg font-bold">Workstreams</h3>
-            <span className="hidden h-6 w-px bg-zinc-700 sm:block" />
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm">
-              {project.workstreams.length === 0 ? (
-                <span className="text-zinc-300">No workstreams yet. Split this project into areas such as SEO or Paid Media.</span>
-              ) : (
-                <>
-                  <Link href={here({ ws: undefined })} className={cx("rounded-full border px-3 py-1", !sp.ws ? "border-accent text-accent" : "border-zinc-600 text-zinc-300 hover:text-white")}>
-                    All
-                  </Link>
-                  {project.workstreams.map((w) => (
-                    <Link
-                      key={w.id}
-                      href={here({ ws: w.id, tab: "tasks" })}
-                      title={w.description ?? undefined}
-                      className={cx("rounded-full border px-3 py-1", sp.ws === w.id ? "border-accent text-accent" : "border-zinc-600 text-zinc-300 hover:text-white")}
-                    >
-                      {w.name} <span className="text-xs opacity-70">· {w._count.tasks} tasks</span>
-                    </Link>
-                  ))}
-                </>
-              )}
-            </div>
-            {manage && (
-              <WorkstreamDialog
-                projectId={id}
-                members={memberOptions}
-                currentUserId={user.id}
-                triggerClass="rounded-full bg-cream px-4 py-2 text-sm font-bold text-ink hover:bg-white"
-              />
-            )}
-          </div>
-        </section>
+      <nav className="flex gap-1 overflow-x-auto rounded-2xl border border-line bg-surface p-1.5 text-sm" aria-label="Project sections">
+        {TABS.map((t) => (
+          <Link
+            key={t}
+            href={here({ tab: t === "overview" ? undefined : t })}
+            aria-current={tab === t ? "page" : undefined}
+            className={cx("rounded-[10px] px-4 py-2 whitespace-nowrap", tab === t ? "bg-ink font-medium text-on-dark" : "text-muted hover:text-ink", PLACEHOLDER_TABS[t] && tab !== t && "text-subtle")}
+          >
+            {TAB_LABEL[t]}
+          </Link>
+        ))}
+      </nav>
 
-        <nav className="flex gap-1 overflow-x-auto rounded-2xl border border-cream-200 bg-white p-1.5 text-sm" aria-label="Project sections">
-          {TABS.map((t) => (
-            <Link
-              key={t}
-              href={here({ tab: t === "overview" ? undefined : t })}
-              aria-current={tab === t ? "page" : undefined}
-              className={cx("rounded-xl px-4 py-2 whitespace-nowrap", tab === t ? "bg-brand-50 font-bold text-brand-700" : "text-slate-600 hover:text-ink", PLACEHOLDER_TABS[t] && tab !== t && "text-slate-400")}
-            >
-              {TAB_LABEL[t]}
-            </Link>
-          ))}
-        </nav>
-
-        {tab === "overview" && (
-          <>
-            {manage && project.workstreams.length === 0 && (
-              <WorkstreamIntro projectId={id}>
-                <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-cream-200 bg-white p-5 pr-12">
-                  <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-ink font-display text-2xl font-bold text-accent">⋔</span>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-display text-lg font-bold text-ink">Split this project into workstreams</div>
-                    <p className="text-sm text-slate-500">Group tasks and people by area, such as SEO or Paid Media. Each workstream can be used to filter the project&apos;s tasks.</p>
-                  </div>
-                  <WorkstreamDialog projectId={id} members={memberOptions} currentUserId={user.id} trigger="+ Add workstream" />
+      {tab === "overview" && (
+        <>
+          {manage && project.workstreams.length === 0 && (
+            <WorkstreamIntro projectId={id}>
+              <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-line bg-surface p-5 pr-12">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[15px] font-semibold text-ink">Split this project into workstreams</div>
+                  <p className="text-sm text-muted">Group tasks and people by area, such as SEO or Paid Media. Each workstream can be used to filter the project&apos;s tasks.</p>
                 </div>
-              </WorkstreamIntro>
-            )}
-            <OverviewTab project={project} month={month} />
-          </>
-        )}
-        {tab === "tasks" && <TasksTab projectId={id} workstreams={project.workstreams} workstreamId={sp.ws} manage={manage} params={{ ...navParams(sp), tab: "tasks", ws: sp.ws }} />}
-        {tab === "members" && <MembersTab projectId={id} members={project.members} manage={manage} />}
-        {tab === "expenses" && <ExpensesTab project={project} month={month} showFinance={showFinance} manage={manage} />}
-        {PLACEHOLDER_TABS[tab] && <PlaceholderTab tab={tab} />}
-      </div>
+                <WorkstreamDialog projectId={id} members={memberOptions} currentUserId={user.id} trigger="+ Add workstream" />
+              </div>
+            </WorkstreamIntro>
+          )}
+          <OverviewTab project={project} month={month} />
+        </>
+      )}
+      {tab === "tasks" && <TasksTab projectId={id} workstreams={project.workstreams} workstreamId={sp.ws} manage={manage} params={{ ...navParams(sp), tab: "tasks", ws: sp.ws }} />}
+      {tab === "members" && <MembersTab projectId={id} members={project.members} manage={manage} />}
+      {tab === "expenses" && <ExpensesTab project={project} month={month} showFinance={showFinance} manage={manage} />}
+      {PLACEHOLDER_TABS[tab] && <PlaceholderTab tab={tab} />}
     </div>
-  );
-}
-
-function Pill({ tone, children }: { tone: "slate" | "muted" | "brand" | "green" | "amber"; children: React.ReactNode }) {
-  const tones = {
-    slate: "bg-white text-slate-700 border-cream-200",
-    muted: "bg-slate-100 text-slate-500 border-slate-200",
-    brand: "bg-white text-brand-700 border-brand-200",
-    green: "bg-emerald-50 text-emerald-700 border-emerald-200",
-    amber: "bg-amber-50 text-amber-800 border-amber-200",
-  };
-  return <span className={cx("inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold", tones[tone])}>{children}</span>;
-}
-
-function People({ names }: { names: string[] }) {
-  if (names.length === 0) return <span className="text-slate-400">None</span>;
-  return (
-    <span className="flex items-center -space-x-1.5">
-      {names.slice(0, 3).map((n) => (
-        <span key={n} className="rounded-lg ring-2 ring-brand-50">
-          <Avatar name={n} size="sm" />
-        </span>
-      ))}
-      {names.length > 3 && <span className="pl-3 text-xs font-bold text-brand-700">+{names.length - 3}</span>}
-    </span>
-  );
-}
-
-function Kpi({ label, value, hint, tone, muted }: { label: string; value: string; hint?: string; tone?: "red"; muted?: boolean }) {
-  return (
-    <div className="bg-white px-4 py-3">
-      <div className="text-xs text-slate-500">{label}</div>
-      <div className="mt-1 flex items-baseline gap-1.5">
-        <span className={cx("font-display text-lg font-bold", muted ? "text-slate-400" : tone === "red" ? "text-rose-600" : "text-ink")}>{value}</span>
-        {hint && <span className={cx("text-xs", muted ? "text-slate-400" : "text-slate-500")}>{hint}</span>}
-      </div>
-    </div>
-  );
-}
-
-function MenuLink({ href, children }: { href: string; children: React.ReactNode }) {
-  return (
-    <Link href={href} className="block rounded-lg px-3 py-2 text-slate-700 hover:bg-cream">
-      {children}
-    </Link>
   );
 }

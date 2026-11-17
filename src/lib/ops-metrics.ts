@@ -4,19 +4,23 @@ import type { TaskStatus } from "./tasks";
 
 export type Priority = "LOW" | "NORMAL" | "HIGH" | "URGENT";
 
-// The sheet's names for the shared task statuses (plan v2 status mapping). My Tasks keeps the demo's wording.
+// The UI handoff's status names (buildatscale-os-ui.zip), in pipeline order. The enum names stay as they were.
 export const PIPELINE_STATUS_LABEL: Record<TaskStatus, string> = {
-  PIPELINE: "Not started",
-  IN_PROGRESS: "In progress",
-  PENDING_APPROVAL: "Under review",
-  COMPLETED: "Completed",
-  ON_HOLD: "Blocked",
-  REJECTED: "Returned",
+  PIPELINE: "Backlog",
+  IN_PROGRESS: "In Progress",
+  PENDING_APPROVAL: "Under Review",
+  CLIENT_REVIEW: "Client Review",
+  REJECTED: "Revisions",
+  ON_HOLD: "On hold",
+  COMPLETED: "Done",
   DECLINED: "Declined",
 };
 export const PIPELINE_STATUSES = Object.keys(PIPELINE_STATUS_LABEL) as TaskStatus[];
 
-export const PRIORITY_LABEL: Record<Priority, string> = { URGENT: "Urgent", HIGH: "High", NORMAL: "Medium", LOW: "Low" };
+/** Waiting on a reviewer or the client. */
+export const isInReview = (s: TaskStatus | null | undefined) => s === "PENDING_APPROVAL" || s === "CLIENT_REVIEW";
+
+export const PRIORITY_LABEL: Record<Priority, string> = { URGENT: "Critical", HIGH: "High", NORMAL: "Medium", LOW: "Low" };
 export const PRIORITIES: Priority[] = ["URGENT", "HIGH", "NORMAL", "LOW"];
 export const PRIORITY_RANK: Record<Priority, number> = { URGENT: 0, HIGH: 1, NORMAL: 2, LOW: 3 };
 
@@ -60,7 +64,7 @@ export function formatTimeSlot(hhmm: string | null | undefined): string {
 const daysBetween =(from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
 /** Work is handed in once the assignee completes it (Under review or Completed). */
-export const isFinished = (t: Pick<MetricTask, "status" | "completedDate">) => (t.status === "COMPLETED" || t.status === "PENDING_APPROVAL") && !!t.completedDate;
+export const isFinished = (t: Pick<MetricTask, "status" | "completedDate">) => (t.status === "COMPLETED" || isInReview(t.status)) && !!t.completedDate;
 /** Still with the assignee: counts toward overdue and urgency. */
 export const isOpen = (s: TaskStatus) => s === "PIPELINE" || s === "IN_PROGRESS" || s === "ON_HOLD" || s === "REJECTED";
 
@@ -97,7 +101,7 @@ export function urgencyColumn(t: MetricTask, now: Date, timeZone: string): Urgen
   const open = urgency(t, now, timeZone);
   if (open) return open;
   if (t.status === "COMPLETED") return { label: "Completed", tone: "green", daysOverdue: 0 };
-  if (t.status === "PENDING_APPROVAL") return { label: "Under review", tone: "slate", daysOverdue: 0 };
+  if (isInReview(t.status)) return { label: PIPELINE_STATUS_LABEL[t.status], tone: "slate", daysOverdue: 0 };
   return { label: "Declined", tone: "slate", daysOverdue: 0 };
 }
 
@@ -137,8 +141,8 @@ export function reviewWaitHours(underReviewAt: Date | null | undefined, decidedA
 export function reviewWait(t: { status: TaskStatus; underReviewAt?: Date | null }, lastDecisionAt: Date | null | undefined, now: Date): number | null {
   if (!t.underReviewAt) return null;
   const decided = lastDecisionAt && lastDecisionAt >= t.underReviewAt ? lastDecisionAt : undefined;
-  if (t.status !== "PENDING_APPROVAL" && !decided) return null;
-  return reviewWaitHours(t.underReviewAt, t.status === "PENDING_APPROVAL" ? undefined : decided, now);
+  if (!isInReview(t.status) && !decided) return null;
+  return reviewWaitHours(t.underReviewAt, isInReview(t.status) ? undefined : decided, now);
 }
 
 // ── The Creatives Task Tracker's red KPI columns (formula-driven, never typed in) ──────────────────────────────────
@@ -177,17 +181,18 @@ export function netTurnaroundHours(t: SheetTask, timeZone: string): number | nul
   return sub ? hoursBetween(t.assignedDate, sub) : null;
 }
 
-/** Review Wait Time (Hrs): every stretch the task spent Under review, added up (the open one runs to now). */
+/** Review Wait Time (Hrs): every stretch the task spent Under Review or Client Review, added up (the open one runs to now). */
 export function totalReviewWaitHours(events: { createdAt: Date; fromStatus: TaskStatus | null; toStatus: TaskStatus | null }[], now: Date): number | null {
   let total = 0;
   let since: Date | null = null;
   let reviewed = false;
   for (const e of [...events].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())) {
-    if (since && e.fromStatus === "PENDING_APPROVAL") {
+    // Under Review → Client Review is one continuous wait.
+    if (since && isInReview(e.fromStatus) && !isInReview(e.toStatus)) {
       total += hoursBetween(since, e.createdAt);
       since = null;
     }
-    if (e.toStatus === "PENDING_APPROVAL") {
+    if (!since && isInReview(e.toStatus)) {
       since = e.createdAt;
       reviewed = true;
     }
@@ -294,3 +299,58 @@ export function workflowEffects(action: string, before: WorkflowState, after: Ta
   if (before.status === "ON_HOLD" && after !== "ON_HOLD") data.clientAction = null;
   return data;
 }
+
+// ── UI handoff (buildatscale-os-ui.zip): plain-language due text and time in each stage ─────────────────────────────
+
+export type DueTone = "red" | "amber" | "ink" | "grey" | "green";
+export type DueText = { label: string; tone: DueTone };
+
+/**
+ * The handoff's due column: Overdue (2d), Due today, Critical (1d) for the next two days, Approaching (5d) within five,
+ * On track (9d) after that; Blocked · reason while on hold; Done on time / Done 1d late once approved.
+ * Done is judged on the 1st submission (or completion) day against the due day.
+ */
+export function dueText(t: SheetTask & { blockerName?: string | null }, now: Date, timeZone: string): DueText {
+  if (t.status === "DECLINED") return { label: "Declined", tone: "grey" };
+  if (t.status === "ON_HOLD") return { label: t.blockerName ? `Blocked · ${t.blockerName.toLowerCase()}` : "Blocked", tone: "red" };
+  if (t.status === "COMPLETED") {
+    const sub = firstSubmissionAt(t, timeZone) ?? t.completedDate;
+    if (!t.deadline || !sub) return { label: "Done", tone: "green" };
+    const late = daysBetween(dateDay(t.deadline), dayIn(sub, timeZone));
+    return { label: late > 0 ? `Done ${late}d late` : "Done on time", tone: "green" };
+  }
+  if (!t.deadline) return { label: "No due date", tone: "grey" };
+  const left = daysBetween(dayIn(now, timeZone), dateDay(t.deadline));
+  if (left < 0) return { label: `Overdue (${-left}d)`, tone: "red" };
+  if (left === 0) return { label: "Due today", tone: "amber" };
+  if (left <= 2) return { label: `Critical (${left}d)`, tone: "amber" };
+  if (left <= 5) return { label: `Approaching (${left}d)`, tone: "ink" };
+  return { label: `On track (${left}d)`, tone: "grey" };
+}
+
+export type StageTime = { status: TaskStatus; hours: number };
+
+/**
+ * Time in each stage, from the status history: the task sits in Backlog from assignment until its first move, then in
+ * each status until the next move; the current stage runs to now. Stages are listed in pipeline order, each once.
+ */
+export function stageDurations(
+  t: { assignedDate: Date; status: TaskStatus },
+  events: { createdAt: Date; fromStatus: TaskStatus | null; toStatus: TaskStatus | null }[],
+  now: Date,
+): StageTime[] {
+  const moves = events.filter((e) => e.toStatus).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  const totals = new Map<TaskStatus, number>();
+  let stage: TaskStatus = moves[0]?.fromStatus ?? t.status;
+  let since = t.assignedDate;
+  for (const e of moves) {
+    totals.set(stage, (totals.get(stage) ?? 0) + hoursBetween(since, e.createdAt));
+    stage = e.toStatus!;
+    since = e.createdAt;
+  }
+  if (t.status !== "COMPLETED" && t.status !== "DECLINED") totals.set(stage, (totals.get(stage) ?? 0) + hoursBetween(since, now));
+  return PIPELINE_STATUSES.filter((s) => totals.has(s)).map((s) => ({ status: s, hours: totals.get(s)! }));
+}
+
+/** 2.4 days → "2.4d"; under a day → hours, "5.5h". */
+export const formatSpan = (hours: number) => (hours >= 24 ? `${(hours / 24).toFixed(1)}d` : `${hours.toFixed(1)}h`);

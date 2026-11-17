@@ -20,6 +20,7 @@ type ProjectValues = {
   isBillable: boolean;
   isPublic: boolean;
   value: string;
+  otherClientIds: string[];
 };
 
 export function ProjectForm({
@@ -34,12 +35,12 @@ export function ProjectForm({
   const [billable, setBillable] = useState(project.isBillable);
   const [isPublic, setPublic] = useState(project.isPublic);
   return (
-    <ActionForm action={action} className="max-w-3xl space-y-5 rounded-2xl border border-cream-200 bg-white p-6">
+    <ActionForm action={action} className="max-w-3xl space-y-5 rounded-2xl border border-line bg-surface p-6">
       {(state) => {
         const err = state.fieldErrors ?? {};
         return (
           <>
-            <h2 className="text-lg font-bold text-ink">Project details</h2>
+            <h2 className="text-[15px] font-semibold text-ink">Project details</h2>
             <div className="grid gap-4 sm:grid-cols-[1fr_180px]">
               <Field label="Project name" name="name" error={err.name} required>
                 <input id="name" name="name" defaultValue={project.name} className="input" required />
@@ -83,6 +84,20 @@ export function ProjectForm({
                 <input id="endDate" name="endDate" type="date" defaultValue={project.endDate} className="input" />
               </Field>
             </div>
+            {clients.length > 1 && (
+              <fieldset>
+                <legend className="label">Other clients (the project is shared with them)</legend>
+                <div className="flex flex-wrap gap-2">
+                  {clients.map((c) => (
+                    <label key={c.id} className="flex items-center gap-2 rounded-full border border-line px-3 py-1.5 text-[13px] text-ink has-[:checked]:border-ink has-[:checked]:bg-ink has-[:checked]:text-on-dark">
+                      <input type="checkbox" name="otherClientIds" value={c.id} defaultChecked={project.otherClientIds.includes(c.id)} className="sr-only" />
+                      {c.name}
+                    </label>
+                  ))}
+                </div>
+                {err.otherClientIds?.[0] && <p className="mt-1 text-xs text-bad">{err.otherClientIds[0]}</p>}
+              </fieldset>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               <Switch label="Billable" checked={billable} onChange={setBillable} />
               <Switch label="Public project" hint="Everyone who signs in can open it" checked={isPublic} onChange={setPublic} />
@@ -102,13 +117,13 @@ export function ProjectForm({
 
 function Switch({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (c: boolean) => void }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-xl border border-cream-200 px-4 py-3">
+    <div className="flex items-center justify-between gap-3 rounded-xl border border-line px-4 py-3">
       <div>
         <div className="text-sm text-ink">{label}</div>
         {hint && <div className="text-xs text-slate-500">{hint}</div>}
       </div>
-      <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} className={cx("relative h-7 w-12 rounded-full transition", checked ? "bg-brand-300" : "bg-slate-200")}>
-        <span className={cx("absolute top-1 h-5 w-5 rounded-full shadow transition-all", checked ? "left-6 bg-brand-700" : "left-1 bg-white")} />
+      <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} className={cx("relative h-7 w-12 rounded-full transition", checked ? "bg-ink" : "bg-sunken")}>
+        <span className={cx("absolute top-1 h-5 w-5 rounded-full shadow transition-all", checked ? "left-6 bg-on-dark" : "left-1 bg-field")} />
       </button>
     </div>
   );

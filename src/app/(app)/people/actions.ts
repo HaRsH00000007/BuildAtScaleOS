@@ -46,7 +46,9 @@ export async function createPerson(_: ActionState, formData: FormData): Promise<
     return toActionError(err);
   }
   revalidatePath("/people");
-  redirect("/people");
+  revalidatePath("/settings");
+  // People now live under Settings › Team and roles.
+  redirect("/settings?tab=team");
 }
 
 export async function updatePerson(id: string, _: ActionState, formData: FormData): Promise<ActionState> {
@@ -68,5 +70,7 @@ export async function updatePerson(id: string, _: ActionState, formData: FormDat
     return toActionError(err);
   }
   revalidatePath("/people");
-  redirect("/people");
+  revalidatePath("/settings");
+  // People now live under Settings › Team and roles.
+  redirect("/settings?tab=team");
 }

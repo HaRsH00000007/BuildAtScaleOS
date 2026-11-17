@@ -6,6 +6,7 @@ import { z } from "zod";
 import { AuthorizationError, can, getCurrentUser, type CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formObject, fromZod, toActionError, type ActionState } from "@/lib/actions";
+import { PRIORITIES, TIME_SLOTS } from "@/lib/ops-metrics";
 import { canManageProject, canViewProject } from "@/lib/projects";
 import { isTaskAssigner } from "@/lib/task-access";
 import { canDeleteTask, canEditTask, canReassignTask, LOGGABLE, type TaskAction } from "@/lib/tasks";
@@ -22,15 +23,64 @@ const taskSchema = z.object({
   description: z.string().max(4000).optional(),
   projectId: z.string({ required_error: "Choose a project" }),
   assigneeId: z.string({ required_error: "Choose an assignee" }),
+  reviewerId: z.string().optional(),
   taskTypeId: z.string().optional(),
   deadline: z.coerce.date().optional(),
+  deadlineTime: z.enum(TIME_SLOTS as [string, ...string[]]).optional(),
   estimatedHours: z.coerce.number().min(0).max(1000).optional(),
+  priority: z.enum(PRIORITIES as [string, ...string[]]).default("NORMAL"),
+  assetFormat: z.string().max(80).optional(),
+  notes: z.string().max(2000, "Keep notes under 2000 characters").optional(),
+  hideFromClientReport: z
+    .string()
+    .optional()
+    .transform((v) => v === "on"),
 });
 
-async function checkTaskInput(user: CurrentUser, data: z.infer<typeof taskSchema>) {
+type TaskInput = z.infer<typeof taskSchema>;
+const fieldError = (field: string, message: string): ActionState => ({ fieldErrors: { [field]: [message] }, error: "Please fix the highlighted fields." });
+
+/** The task fields the form saves, with blanks cleared. */
+function taskData(d: TaskInput) {
+  return {
+    title: d.title,
+    description: d.description ?? null,
+    projectId: d.projectId,
+    assigneeId: d.assigneeId,
+    reviewerId: d.reviewerId ?? null,
+    taskTypeId: d.taskTypeId ?? null,
+    deadline: d.deadline ?? null,
+    deadlineTime: d.deadlineTime ?? null,
+    estimatedHours: d.estimatedHours ?? null,
+    priority: d.priority as (typeof PRIORITIES)[number],
+    assetFormat: d.assetFormat ?? null,
+    notes: d.notes ?? null,
+    hideFromClientReport: d.hideFromClientReport,
+  };
+}
+
+/** Only same-site paths, so a crafted returnTo cannot send people elsewhere. */
+function safePath(raw: FormDataEntryValue | null): string | null {
+  const s = typeof raw === "string" ? raw : "";
+  return s.startsWith("/") && !s.startsWith("//") && !s.includes("\\") ? s : null;
+}
+
+function withQuery(path: string, add: Record<string, string>) {
+  const url = new URL(path, "http://x");
+  for (const [k, v] of Object.entries(add)) url.searchParams.set(k, v);
+  return url.pathname + url.search;
+}
+
+async function checkTaskInput(user: CurrentUser, data: TaskInput) {
   if (!(await canViewProject(user, data.projectId))) throw new AuthorizationError("You are not on this project");
   const member = await db.projectMember.findUnique({ where: { projectId_userId: { projectId: data.projectId, userId: data.assigneeId } } });
-  if (!member) return { fieldErrors: { assigneeId: ["The assignee must be a member of the project"] }, error: "Please fix the highlighted fields." } satisfies ActionState;
+  if (!member) return fieldError("assigneeId", "The assignee must be a member of the project");
+  if (data.reviewerId) {
+    if (data.reviewerId === data.assigneeId) return fieldError("reviewerId", "The assignee cannot review their own task");
+    const reviewer = await db.user.findFirst({ where: { id: data.reviewerId, status: "ACTIVE" }, select: { id: true } });
+    if (!reviewer) return fieldError("reviewerId", "Choose an active team member");
+  }
+  if (data.assetFormat && !(await db.assetFormat.findUnique({ where: { name: data.assetFormat } }))) return fieldError("assetFormat", "Choose an asset format from the list");
   if (data.assigneeId !== user.id && !(await canManageProject(user, data.projectId)) && !can(user, "tasks.manage")) {
     throw new AuthorizationError("Only project managers can assign tasks to others");
   }
@@ -38,20 +88,32 @@ async function checkTaskInput(user: CurrentUser, data: z.infer<typeof taskSchema
 }
 
 export async function createTask(_: ActionState, formData: FormData): Promise<ActionState> {
-  let id: string;
+  let created: { id: string; code: string; projectId: string };
   try {
     const user = await signedIn();
     const parsed = taskSchema.safeParse(formObject(formData));
     if (!parsed.success) return fromZod(parsed.error);
     const problem = await checkTaskInput(user, parsed.data);
     if (problem) return problem;
-    const task = await db.task.create({ data: { ...parsed.data, assignedById: user.id } });
-    id = task.id;
+    // A blocker picked on the form creates the task On hold, with that reason (UI handoff: More options › Blocker).
+    const blockerId = String(formData.get("blockerTypeId") ?? "");
+    const blocker = blockerId ? await db.blockerType.findUnique({ where: { id: blockerId }, select: { id: true } }) : null;
+    if (blockerId && !blocker) return fieldError("blockerTypeId", "Choose a blocker from the list");
+    created = await db.task.create({
+      data: { ...taskData(parsed.data), assignedById: user.id, ...(blocker ? { status: "ON_HOLD" as const, blockerTypeId: blocker.id } : {}) },
+      select: { id: true, code: true, projectId: true },
+    });
   } catch (err) {
     return toActionError(err);
   }
   revalidatePath("/my-tasks");
-  redirect(`/my-tasks/${id}`);
+  revalidatePath("/ops/pipeline");
+  revalidatePath("/projects", "layout");
+  // Back to where the form was opened: the Tasks screen opens the new task's panel; "Create another" reopens the form.
+  const back = safePath(formData.get("returnTo"));
+  if (formData.get("createAnother") === "on") redirect(withQuery(back ?? "/ops/pipeline", { new: "1", projectId: created.projectId, created: created.code }));
+  if (back) redirect(back.startsWith("/ops/pipeline") ? withQuery(back, { task: created.code }) : back);
+  redirect(`/my-tasks/${created.id}`);
 }
 
 export async function updateTask(id: string, _: ActionState, formData: FormData): Promise<ActionState> {
@@ -70,9 +132,7 @@ export async function updateTask(id: string, _: ActionState, formData: FormData)
       where: { id },
       data: {
         ...(reassigned ? { events: { create: { userId: user.id, kind: "STATUS", action: "reassign", fromStatus: task.status, toStatus: "PIPELINE" } } } : {}),
-        ...parsed.data,
-        taskTypeId: parsed.data.taskTypeId ?? null,
-        deadline: parsed.data.deadline ?? null,
+        ...taskData(parsed.data),
         // Reassigned (incl. Declined) tasks go back to the new assignee's pipeline.
         ...(reassigned ? { status: "PIPELINE", startedAt: null } : {}),
       },

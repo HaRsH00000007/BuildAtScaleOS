@@ -41,7 +41,7 @@ export function AutoSubmitSelect({
     setPicked(value);
   }
   return (
-    <form action={action} className={tones ? cx("relative inline-flex rounded-full focus-within:ring-2 focus-within:ring-brand-500", tones[picked]) : undefined}>
+    <form action={action} className={tones ? cx("relative inline-flex rounded-full focus-within:ring-2 focus-within:ring-subtle", tones[picked]) : undefined}>
       {Object.entries(hidden).map(([k, v]) => (
         <input key={k} type="hidden" name={k} value={v} />
       ))}
@@ -63,12 +63,12 @@ export function AutoSubmitSelect({
         className={cx(
           tones
             ? "cursor-pointer appearance-none rounded-full border-0 bg-transparent py-0.5 pl-2.5 pr-6 text-xs font-medium text-inherit outline-none"
-            : "rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-xs outline-none focus:border-brand-500",
+            : "rounded-[10px] border border-line bg-field px-2.5 py-2 text-sm outline-none focus:border-ink",
           className,
         )}
       >
         {options.map((o) => (
-          <option key={o.value} value={o.value} className="bg-white text-slate-900">
+          <option key={o.value} value={o.value} className="bg-field text-ink">
             {o.label}
           </option>
         ))}
@@ -114,21 +114,22 @@ export function AutoSubmitDate({
           if (required && !e.currentTarget.value) return; // cleared a required date: keep the saved one
           e.currentTarget.form?.requestSubmit();
         }}
-        className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-xs text-slate-700 outline-none focus:border-brand-500"
+        className="rounded-lg border border-line bg-field px-2 py-1 text-xs text-ink outline-none focus:border-ink"
       />
     </form>
   );
 }
 
-/** The list's filter bar: dropdowns apply as soon as they change, search on Enter. */
-export function FilterForm({ children }: { children: ReactNode }) {
+/** A filter bar: dropdowns apply as soon as they change, search on Enter. */
+export function FilterForm({ children, action = "/ops/pipeline", className = "flex flex-wrap items-center gap-2" }: { children: ReactNode; action?: string; className?: string }) {
   return (
     <Form
-      action="/ops/pipeline"
+      action={action}
+      scroll={false}
       onChange={(e) => {
         if ((e.target as HTMLElement).tagName === "SELECT") e.currentTarget.requestSubmit();
       }}
-      className="flex flex-wrap items-center gap-2 p-3"
+      className={className}
     >
       {children}
     </Form>
@@ -147,11 +148,11 @@ export function PreviewLinkCell({ action, link, canEdit, taskLabel }: { action: 
     <>
       {link ? (
         <span className="inline-flex items-center gap-2">
-          <a href={link} target="_blank" rel="noopener noreferrer" title={link} className="text-sm font-semibold text-brand-700 hover:underline">
+          <a href={link} target="_blank" rel="noopener noreferrer" title={link} className="text-sm font-medium text-ink underline underline-offset-2">
             View ↗
           </a>
           {canEdit && (
-            <button type="button" onClick={() => setOpen(true)} className="text-xs text-slate-400 hover:text-slate-700">
+            <button type="button" onClick={() => setOpen(true)} className="text-xs text-muted hover:text-ink">
               Change
             </button>
           )}
@@ -161,18 +162,18 @@ export function PreviewLinkCell({ action, link, canEdit, taskLabel }: { action: 
           Submit
         </button>
       ) : (
-        <span className="text-xs text-slate-400">Not submitted</span>
+        <span className="text-xs text-subtle">Not submitted</span>
       )}
       {open && (
         <Dialog title={link ? "Change preview link" : "Submit preview link"} onClose={() => setOpen(false)}>
-          <p className="-mt-2 mb-4 truncate text-sm text-slate-500">{taskLabel}</p>
+          <p className="-mt-2 mb-4 truncate text-sm text-muted">{taskLabel}</p>
           <form action={formAction} className="space-y-4 whitespace-normal">
             <div>
               <label htmlFor="previewLink" className="label">
                 Preview link
               </label>
               <input id="previewLink" name="previewLink" type="url" defaultValue={link ?? ""} required={!link} autoFocus disabled={pending} placeholder="https://drive.google.com/…" className="input" />
-              {state.error ? <p className="mt-1 text-xs text-rose-600">{state.error}</p> : <p className="mt-1 text-xs text-slate-500">{link ? "Leave it empty to remove the link." : "Paste the link where this work can be seen."}</p>}
+              {state.error ? <p className="mt-1 text-xs text-bad">{state.error}</p> : <p className="mt-1 text-xs text-muted">{link ? "Leave it empty to remove the link." : "Paste the link where this work can be seen."}</p>}
             </div>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setOpen(false)} className={buttonClass("secondary")}>
@@ -253,5 +254,120 @@ export function NotesForm({ action, notes }: { action: (state: ActionState, form
         </>
       )}
     </ActionForm>
+  );
+}
+
+/** "Submit round N for review": the preview link and what changed. Submitting completes the task for review. */
+export function SubmitRoundForm({ action, round, link }: { action: (state: ActionState, formData: FormData) => Promise<ActionState>; round: number; link: string | null }) {
+  const [state, formAction, pending] = useActionState(action, {});
+  return (
+    <form action={formAction} className="space-y-3">
+      <h3 className="text-[15px] font-semibold text-ink">Submit round {round} for review</h3>
+      <Field label="Frame.io or preview link" name="link" error={state.fieldErrors?.link}>
+        <input id="link" name="link" type="url" required defaultValue={link ?? ""} placeholder="https://app.frame.io/reviews/…" className="input" />
+      </Field>
+      <Field label="What changed" name="note" error={state.fieldErrors?.note}>
+        <textarea id="note" name="note" rows={2} maxLength={2000} placeholder={round > 1 ? "What you fixed since the last round" : "Anything the reviewer should know"} className="input" />
+      </Field>
+      {state.error && !state.fieldErrors && <p className="text-xs text-bad">{state.error}</p>}
+      <button type="submit" disabled={pending} className={buttonClass("primary")}>
+        {pending ? "Submitting…" : "Submit for review"}
+      </button>
+    </form>
+  );
+}
+
+/** The reviewer's answer: Approve, Request changes (feedback required) or Send to client review. */
+export function ReviewDecisionForm({
+  action,
+  round,
+  link,
+  clientStage,
+}: {
+  action: (state: ActionState, formData: FormData) => Promise<ActionState>;
+  round: number;
+  link: string | null;
+  clientStage: boolean;
+}) {
+  const [state, formAction, pending] = useActionState(action, {});
+  return (
+    <form action={formAction} className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-[15px] font-semibold text-ink">{clientStage ? "With the client: record their answer" : `Round ${round} is waiting on you`}</h3>
+        {link && (
+          <a href={link} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-ink underline underline-offset-2">
+            Open in Frame.io ↗
+          </a>
+        )}
+      </div>
+      <Field label="Feedback (required to request changes)" name="feedback" error={state.fieldErrors?.feedback}>
+        <textarea id="feedback" name="feedback" rows={2} maxLength={2000} placeholder="What should change, or a note for the record" className="input" />
+      </Field>
+      {state.error && !state.fieldErrors && <p className="text-xs text-bad">{state.error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" name="decision" value="approve" disabled={pending} className={buttonClass("primary")}>
+          Approve
+        </button>
+        <button type="submit" name="decision" value="reject" disabled={pending} className={buttonClass("secondary")}>
+          Request changes
+        </button>
+        {!clientStage && (
+          <button type="submit" name="decision" value="client_review" disabled={pending} className={buttonClass("secondary")}>
+            Send to client review
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/** Comment box under the activity feed. The form remounts after each post, which clears it. */
+export function CommentForm({ action }: { action: (state: ActionState, formData: FormData) => Promise<ActionState> }) {
+  const [posted, setPosted] = useState(0);
+  const [state, formAction, pending] = useActionState(async (prev: ActionState, formData: FormData) => {
+    const result = await action(prev, formData);
+    if (!result.error) setPosted((n) => n + 1);
+    return result;
+  }, {});
+  return (
+    <form key={posted} action={formAction} className="flex items-start gap-2">
+      <div className="min-w-0 flex-1">
+        <textarea name="body" rows={1} required maxLength={2000} placeholder="Comment" aria-label="Comment" className="input min-h-11 resize-y" />
+        {state.error && <p className="mt-1 text-xs text-bad">{state.fieldErrors?.body?.[0] ?? state.error}</p>}
+      </div>
+      <button type="submit" disabled={pending} className={buttonClass("secondary")}>
+        {pending ? "Posting…" : "Comment"}
+      </button>
+    </form>
+  );
+}
+
+/** Copies the task's own link (?task=TSK-052), so it can be shared or sent as a reminder. */
+export function CopyLinkButton({ path }: { path: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      title={copied ? "Link copied" : "Copy link to this task"}
+      aria-label="Copy link to this task"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(new URL(path, window.location.origin).toString());
+          setCopied(true);
+          setTimeout(() => setCopied(false), 2000);
+        } catch {
+          // Clipboard blocked by the browser: nothing to do.
+        }
+      }}
+      className="flex h-9 w-9 items-center justify-center rounded-[10px] border border-line text-ink hover:border-ink"
+    >
+      {copied ? (
+        <span className="text-xs">✓</span>
+      ) : (
+        <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-none stroke-current" strokeWidth={1.8} strokeLinecap="round">
+          <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+        </svg>
+      )}
+    </button>
   );
 }

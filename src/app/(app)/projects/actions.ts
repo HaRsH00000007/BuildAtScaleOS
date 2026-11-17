@@ -107,7 +107,7 @@ export async function createProject(_: ActionState, formData: FormData): Promise
   }
   revalidateProjects();
   // Pipeline-only deployments have no project pages: carry on to the task this project was created for.
-  redirect(pipelineOnly() ? `/my-tasks/new?projectId=${id}` : `/projects/${id}`);
+  redirect(pipelineOnly() ? `/ops/pipeline?new=1&projectId=${id}` : `/projects/${id}`);
 }
 
 export async function updateProject(id: string, _: ActionState, formData: FormData): Promise<ActionState> {
@@ -116,9 +116,18 @@ export async function updateProject(id: string, _: ActionState, formData: FormDa
     if (!user || !(await canManageProject(user, id))) throw new AuthorizationError("You cannot edit this project");
     const parsed = projectSchema.safeParse(formObject(formData));
     if (!parsed.success) return fromZod(parsed.error);
+    // Other clients the project is shared with; the main client is never listed twice.
+    const others = [...new Set(formData.getAll("otherClientIds").map(String))].filter((c) => c && c !== parsed.data.clientId);
+    if ((await db.client.count({ where: { id: { in: others } } })) !== others.length) return { error: "Please fix the highlighted fields.", fieldErrors: { otherClientIds: ["One of the clients no longer exists"] } };
     await db.project.update({
       where: { id },
-      data: { ...parsed.data, code: parsed.data.code ?? null, endDate: parsed.data.endDate ?? null, description: parsed.data.description ?? null },
+      data: {
+        ...parsed.data,
+        code: parsed.data.code ?? null,
+        endDate: parsed.data.endDate ?? null,
+        description: parsed.data.description ?? null,
+        otherClients: { deleteMany: {}, create: others.map((clientId) => ({ clientId })) },
+      },
     });
   } catch (err) {
     return toActionError(err);

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   commitmentVarianceDays,
   completionPct,
+  dueText,
+  stageDurations,
   formatDuration,
   formatHoursDecimal,
   formatVariance,
@@ -136,7 +138,7 @@ describe("sheet columns", () => {
   });
   it("shows where finished work ended up in the Urgency column", () => {
     expect(urgencyColumn(task({ status: "COMPLETED", completedDate: now }), now, tz).label).toBe("Completed");
-    expect(urgencyColumn(task({ status: "PENDING_APPROVAL", completedDate: now }), now, tz).label).toBe("Under review");
+    expect(urgencyColumn(task({ status: "PENDING_APPROVAL", completedDate: now }), now, tz).label).toBe("Under Review");
     expect(urgencyColumn(task({ deadline: day("2026-10-20") }), now, tz).label).toBe("Overdue (5d)");
   });
 });
@@ -189,5 +191,54 @@ describe("blocker names", () => {
   it("trims and collapses whitespace so near-duplicates match", () => {
     expect(normaliseBlockerName("  Waiting on   legal  sign-off ")).toBe("Waiting on legal sign-off");
     expect(normaliseBlockerName(" \t ")).toBe("");
+  });
+});
+
+describe("UI handoff: due text and time in each stage", () => {
+  const nowNov = at("2026-11-14T10:00:00+05:30");
+  const open = (deadline: string | null, o: Partial<SheetTask> = {}): SheetTask => ({ ...task({ deadline: deadline ? day(deadline) : null }), ...o });
+
+  it("words the due day like the handoff", () => {
+    expect(dueText(open("2026-11-12"), nowNov, tz)).toEqual({ label: "Overdue (2d)", tone: "red" });
+    expect(dueText(open("2026-11-14"), nowNov, tz)).toEqual({ label: "Due today", tone: "amber" });
+    expect(dueText(open("2026-11-15"), nowNov, tz)).toEqual({ label: "Critical (1d)", tone: "amber" });
+    expect(dueText(open("2026-11-16"), nowNov, tz).label).toBe("Critical (2d)");
+    expect(dueText(open("2026-11-19"), nowNov, tz)).toEqual({ label: "Approaching (5d)", tone: "ink" });
+    expect(dueText(open("2026-11-23"), nowNov, tz)).toEqual({ label: "On track (9d)", tone: "grey" });
+    expect(dueText(open(null), nowNov, tz).label).toBe("No due date");
+  });
+
+  it("says why a task is blocked and how a finished one landed", () => {
+    expect(dueText({ ...open("2026-11-20"), status: "ON_HOLD", blockerName: "Client dependency" }, nowNov, tz)).toEqual({ label: "Blocked · client dependency", tone: "red" });
+    const done = (sub: string) => ({ ...open("2026-11-12"), status: "COMPLETED" as TaskStatus, completedDate: at(`${sub}T15:00:00+05:30`), firstSubmittedDate: day(sub), firstSubmittedTime: "15:00" });
+    expect(dueText(done("2026-11-12"), nowNov, tz).label).toBe("Done on time");
+    expect(dueText(done("2026-11-13"), nowNov, tz).label).toBe("Done 1d late");
+  });
+
+  it("adds up time per stage from the status history, current stage to now", () => {
+    const assigned = at("2026-11-10T09:00:00Z");
+    const ev = (iso: string, fromStatus: TaskStatus, toStatus: TaskStatus) => ({ createdAt: at(iso), fromStatus, toStatus });
+    const stages = stageDurations(
+      { assignedDate: assigned, status: "REJECTED" },
+      [ev("2026-11-10T21:00:00Z", "PIPELINE", "IN_PROGRESS"), ev("2026-11-11T21:00:00Z", "IN_PROGRESS", "PENDING_APPROVAL"), ev("2026-11-12T03:00:00Z", "PENDING_APPROVAL", "REJECTED")],
+      at("2026-11-13T03:00:00Z"),
+    );
+    expect(stages).toEqual([
+      { status: "PIPELINE", hours: 12 },
+      { status: "IN_PROGRESS", hours: 24 },
+      { status: "PENDING_APPROVAL", hours: 6 },
+      { status: "REJECTED", hours: 24 },
+    ]);
+    // Approved work stops the clock.
+    expect(stageDurations({ assignedDate: assigned, status: "COMPLETED" }, [ev("2026-11-10T10:00:00Z", "PIPELINE", "COMPLETED")], at("2026-11-20T00:00:00Z"))).toEqual([{ status: "PIPELINE", hours: 1 }]);
+  });
+
+  it("counts Under Review then Client Review as one review wait", () => {
+    const ev = (iso: string, fromStatus: TaskStatus, toStatus: TaskStatus) => ({ createdAt: at(iso), fromStatus, toStatus });
+    const wait = totalReviewWaitHours(
+      [ev("2026-11-10T00:00:00Z", "IN_PROGRESS", "PENDING_APPROVAL"), ev("2026-11-10T04:00:00Z", "PENDING_APPROVAL", "CLIENT_REVIEW"), ev("2026-11-10T10:00:00Z", "CLIENT_REVIEW", "COMPLETED")],
+      at("2026-11-12T00:00:00Z"),
+    );
+    expect(wait).toBe(10);
   });
 });

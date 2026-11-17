@@ -4,11 +4,13 @@
 //   assigner  — Pipeline: Complete, Edit, Delete, Reassign · In Progress: Complete, Edit, Delete
 //               Pending Approval: Approve, Reject · Completed: Revert · On Hold: Edit, Delete · Declined: Reassign
 // Assumed: Rejected tasks go back to the assignee via Resume; Complete always goes to Pending Approval.
+// UI handoff (buildatscale-os-ui.zip): the task's reviewer can Approve, Request changes (reject) or Send to client review;
+// a task in Client Review is then approved or sent back the same way.
 
-export type TaskStatus = "PIPELINE" | "IN_PROGRESS" | "PENDING_APPROVAL" | "COMPLETED" | "ON_HOLD" | "REJECTED" | "DECLINED";
-export type TaskAction = "start" | "deny" | "hold" | "complete" | "approve" | "reject" | "revert" | "resume";
+export type TaskStatus = "PIPELINE" | "IN_PROGRESS" | "PENDING_APPROVAL" | "COMPLETED" | "ON_HOLD" | "REJECTED" | "DECLINED" | "CLIENT_REVIEW";
+export type TaskAction = "start" | "deny" | "hold" | "complete" | "approve" | "reject" | "revert" | "resume" | "client_review";
 export type TaskCommand = TaskAction | "edit" | "delete" | "reassign";
-type Actor = "assignee" | "assigner" | "either";
+type Actor = "assignee" | "assigner" | "either" | "reviewer";
 
 const TRANSITIONS: Record<TaskAction, { from: TaskStatus[]; to: TaskStatus; by: Actor; label: string }> = {
   start: { from: ["PIPELINE"], to: "IN_PROGRESS", by: "assignee", label: "Start" },
@@ -16,9 +18,10 @@ const TRANSITIONS: Record<TaskAction, { from: TaskStatus[]; to: TaskStatus; by: 
   hold: { from: ["IN_PROGRESS"], to: "ON_HOLD", by: "assignee", label: "Hold" },
   resume: { from: ["ON_HOLD", "REJECTED"], to: "IN_PROGRESS", by: "assignee", label: "Resume" },
   complete: { from: ["PIPELINE", "IN_PROGRESS"], to: "PENDING_APPROVAL", by: "either", label: "Complete" },
-  approve: { from: ["PENDING_APPROVAL"], to: "COMPLETED", by: "assigner", label: "Approve" },
-  reject: { from: ["PENDING_APPROVAL"], to: "REJECTED", by: "assigner", label: "Reject" },
+  approve: { from: ["PENDING_APPROVAL", "CLIENT_REVIEW"], to: "COMPLETED", by: "reviewer", label: "Approve" },
+  reject: { from: ["PENDING_APPROVAL", "CLIENT_REVIEW"], to: "REJECTED", by: "reviewer", label: "Reject" },
   revert: { from: ["COMPLETED"], to: "IN_PROGRESS", by: "assigner", label: "Revert" },
+  client_review: { from: ["PENDING_APPROVAL"], to: "CLIENT_REVIEW", by: "reviewer", label: "Send to client review" },
 };
 
 /** Non-status commands available to the assigner, per column (verified). */
@@ -30,6 +33,7 @@ const ASSIGNER_COMMANDS: Record<TaskStatus, ("edit" | "delete" | "reassign")[]> 
   ON_HOLD: ["edit", "delete"],
   REJECTED: ["edit", "delete"],
   DECLINED: ["reassign"],
+  CLIENT_REVIEW: [],
 };
 
 export const COMMAND_LABEL: Record<TaskCommand, string> = {
@@ -43,9 +47,11 @@ export const ACTION_LABEL = COMMAND_LABEL;
 export interface TaskActorContext {
   isAssignee: boolean;
   isAssigner: boolean; // includes project managers and users with tasks.manage
+  isReviewer?: boolean; // the task's chosen reviewer
 }
 
-const permitted = (by: Actor, ctx: TaskActorContext) => (by === "either" ? ctx.isAssignee || ctx.isAssigner : by === "assignee" ? ctx.isAssignee : ctx.isAssigner);
+const permitted = (by: Actor, ctx: TaskActorContext) =>
+  by === "either" ? ctx.isAssignee || ctx.isAssigner : by === "assignee" ? ctx.isAssignee : by === "reviewer" ? ctx.isAssigner || !!ctx.isReviewer : ctx.isAssigner;
 
 export function allowedActions(status: TaskStatus, ctx: TaskActorContext): TaskAction[] {
   return (Object.keys(TRANSITIONS) as TaskAction[]).filter((a) => TRANSITIONS[a].from.includes(status) && permitted(TRANSITIONS[a].by, ctx));
@@ -67,7 +73,7 @@ export function applyAction(status: TaskStatus, action: TaskAction, ctx: TaskAct
   const t = TRANSITIONS[action];
   if (!t) return { error: "Unknown action" };
   if (!t.from.includes(status)) return { error: `Cannot ${t.label.toLowerCase()} a task that is ${status.replace("_", " ").toLowerCase()}` };
-  if (!permitted(t.by, ctx)) return { error: t.by === "assignee" ? "Only the assignee can do this" : "Only the person who assigned the task can do this" };
+  if (!permitted(t.by, ctx)) return { error: t.by === "assignee" ? "Only the assignee can do this" : t.by === "reviewer" ? "Only the reviewer or whoever assigned the task can do this" : "Only the person who assigned the task can do this" };
   return { status: t.to };
 }
 
@@ -82,7 +88,7 @@ export function elapsedHours(from: Date, to: Date): number {
 }
 
 /** Time can be logged manually while work is happening (assumption). */
-export const LOGGABLE: TaskStatus[] = ["IN_PROGRESS", "PENDING_APPROVAL", "ON_HOLD", "REJECTED"];
+export const LOGGABLE: TaskStatus[] = ["IN_PROGRESS", "PENDING_APPROVAL", "CLIENT_REVIEW", "ON_HOLD", "REJECTED"];
 
 /**
  * Status after "Complete" under Other Settings › Tasks (verified wording): without "Need Approval for Tasks" a task is
