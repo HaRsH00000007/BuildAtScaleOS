@@ -1,17 +1,18 @@
 // Sidebar of BuildAtScaleOS. Shared by the client sidebar and server pages, so it must not live in a
 // "use client" file. Pages also enforce `perm` on the server.
 export type NavIcon = "home" | "tasks" | "folder" | "chart" | "settings" | "dot";
-export type NavItem = { label: string; href: string; perm?: string; section?: string; icon?: NavIcon; badge?: "tasks" };
+export type NavItem = { label: string; href: string; perm?: string; section?: string; icon?: NavIcon; badge?: "tasks" | "reports" };
 
 export const NAV: NavItem[] = [
-  { label: "Overview", href: "/ops/overview", perm: "ops.manage", section: "Ops Tracker", icon: "home" },
+  { label: "Home", href: "/home", perm: "ops.view", icon: "home" },
+  { label: "Overview", href: "/ops/overview", perm: "ops.manage", section: "Ops Tracker", icon: "dot" },
   { label: "Portfolio", href: "/ops/portfolio", perm: "ops.manage", icon: "chart" },
   { label: "Projects", href: "/projects", icon: "folder" },
   { label: "Tasks", href: "/ops/pipeline", perm: "ops.view", icon: "tasks", badge: "tasks" },
   { label: "My Tasks", href: "/my-tasks", icon: "dot" },
   { label: "Daily Desk", href: "/ops/daily-desk", perm: "ops.view", icon: "dot" },
   { label: "Delivery Canvas", href: "/ops/delivery-canvas", perm: "ops.view", icon: "dot" },
-  { label: "Performance", href: "/ops/performance", perm: "ops.view", icon: "chart" },
+  { label: "My performance", href: "/performance", perm: "ops.view", icon: "chart" },
   { label: "Client RPA", href: "/ops/client-rpa", perm: "ops.rpa", icon: "dot" },
   // Settings is open to everyone: Profile and notifications; admins also get the team, lists and roles.
   { label: "Settings", href: "/settings", icon: "settings" },
@@ -20,11 +21,13 @@ export const NAV: NavItem[] = [
   { label: "Clients & Projects", href: "/clients", perm: "clients.manage", icon: "folder" },
 ];
 
-// Sidebar of a pipeline-only deployment, as in the UI handoff: Tasks, Clients & Projects, Settings. People and
+// Sidebar of a pipeline-only deployment, as in the UI handoff: Home, Tasks, Clients & Projects, My performance, Settings. People and
 // Departments now sit inside Settings (Team and roles, Lists); their pages still work.
 export const PIPELINE_ONLY_NAV: NavItem[] = [
+  { label: "Home", href: "/home", perm: "ops.view", icon: "home" },
   { label: "Tasks", href: "/ops/pipeline", perm: "ops.view", icon: "tasks", badge: "tasks" },
-  { label: "Clients & Projects", href: "/clients", perm: "clients.manage", icon: "folder" },
+  { label: "Clients & Projects", href: "/clients", perm: "clients.manage", icon: "folder", badge: "reports" },
+  { label: "My performance", href: "/performance", perm: "ops.view", icon: "chart" },
   { label: "Settings", href: "/settings", icon: "settings" },
 ];
 

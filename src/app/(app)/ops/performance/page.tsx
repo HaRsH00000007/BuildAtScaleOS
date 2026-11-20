@@ -1,19 +1,6 @@
-import { requirePermission } from "@/lib/auth";
-import { OpsComingSoon } from "../coming-soon";
+import { redirect } from "next/navigation";
 
-// Everyone with ops.view sees their own scorecard; ops.performance will unlock the whole team.
-export default async function OpsPerformancePage() {
-  await requirePermission("ops.view");
-  return (
-    <OpsComingSoon
-      title="Performance"
-      subtitle="Data-driven scorecards from actual delivery"
-      week={3}
-      items={[
-        "Per employee: assigned, completed, overdue, active WIP, average turnaround",
-        "On-time delivery %, first-pass quality % and balanced appraisal score",
-        "Performance tier and 3-month trajectory (Ascending, Stable, Declining)",
-      ]}
-    />
-  );
+// The Ops Tracker's Performance screen is now My performance (UI handoff: Performance.html).
+export default function OpsPerformancePage() {
+  redirect("/performance");
 }

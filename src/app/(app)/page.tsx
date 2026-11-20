@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 
-// BuildAtScaleOS opens on the Ops Tracker module; /ops picks the user's first screen.
+// BuildAtScaleOS opens on Home (UI handoff: Main.html).
 export default function HomePage() {
-  redirect("/ops");
+  redirect("/home");
 }

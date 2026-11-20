@@ -45,20 +45,24 @@ model User {
   manager      User?       @relation("ReportingManager", fields: [managerId], references: [id], onDelete: SetNull)
   reportees    User[]      @relation("ReportingManager")
 
-  sessions       Session[]
-  projectMembers ProjectMember[]
-  tasksAssigned  Task[]                @relation("TaskAssignee")
-  tasksCreated   Task[]                @relation("TaskAssigner")
-  tasksToReview  Task[]                @relation("TaskReviewer")
-  blockerTypes   BlockerType[]         @relation("BlockerTypeCreator")
-  financeEntries ProjectFinanceEntry[]
-  workstreams    WorkstreamMember[]
-  taskEvents     TaskEvent[]
-  timeEntries    TimeEntry[]
-  clientsLed     Client[]              @relation("ClientAccountLead")
-  roundsSent     ReviewRound[]         @relation("RoundSubmitter")
-  roundsDecided  ReviewRound[]         @relation("RoundDecider")
-  taskComments   TaskComment[]
+  sessions        Session[]
+  projectMembers  ProjectMember[]
+  tasksAssigned   Task[]                @relation("TaskAssignee")
+  tasksCreated    Task[]                @relation("TaskAssigner")
+  tasksToReview   Task[]                @relation("TaskReviewer")
+  blockerTypes    BlockerType[]         @relation("BlockerTypeCreator")
+  financeEntries  ProjectFinanceEntry[]
+  workstreams     WorkstreamMember[]
+  taskEvents      TaskEvent[]
+  timeEntries     TimeEntry[]
+  clientsLed      Client[]              @relation("ClientAccountLead")
+  roundsSent      ReviewRound[]         @relation("RoundSubmitter")
+  roundsDecided   ReviewRound[]         @relation("RoundDecider")
+  taskComments    TaskComment[]
+  perfSnapshots   PerformanceSnapshot[] @relation("SnapshotUser")
+  perfAmended     PerformanceSnapshot[] @relation("SnapshotAmender")
+  reportsApproved ClientReport[]        @relation("ReportApprover")
+  inboxReadAt     DateTime? // Inbox: notifications after this are unread (Mark all read moves it)
 
   // Profile and notifications (Settings › Profile). `phone` doubles as the WhatsApp number. Stored now; reminders are
   // sent once the WhatsApp and Google Calendar integrations are connected.
@@ -136,6 +140,7 @@ model Client {
   sharedProjects   ProjectClient[]
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @updatedAt
+  reports          ClientReport[]
 }
 
 model ClientContact {
@@ -424,6 +429,31 @@ model AssetFormat {
   createdAt DateTime @default(now())
 }
 
+// My performance (UI handoff): each month's appraisal score is saved on the 1st of the next month and no longer moves.
+// Only an admin can amend one, with a reason that shows on the page.
+model PerformanceSnapshot {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation("SnapshotUser", fields: [userId], references: [id], onDelete: Cascade)
+  month         String // YYYY-MM
+  score         Float
+  tier          String
+  counted       Int
+  done          Int
+  late          Int
+  onTimeRate    Float?
+  firstPassRate Float?
+  avgHours      Float?
+  parts         Json // ScorePart[] as shown in "Where the points come from"
+  lockedAt      DateTime  @default(now())
+  amendedById   String?
+  amendedBy     User?     @relation("SnapshotAmender", fields: [amendedById], references: [id], onDelete: SetNull)
+  amendedAt     DateTime?
+  amendReason   String?
+
+  @@unique([userId, month])
+}
+
 // Hours a user spent on a task (timer stints and manual entries).
 model TimeEntry {
   id        String   @id @default(cuid())
@@ -452,4 +482,35 @@ model OrgSettings {
   autoApproveTasks     Boolean  @default(true)
   autoApproveMaxHours  Decimal  @default(2) @db.Decimal(5, 2)
   updatedAt            DateTime @updatedAt
+}
+
+enum ClientReportStatus {
+  DRAFT
+  SCHEDULED // approved to go out Saturday 10:00 IST
+  SEND_NOW // approved to go out straight away
+  SENT // marked as sent
+}
+
+// Weekly client report (UI handoff: Report.html, Clients › Reports to approve). One per client per week (Sunday start).
+// Until approval the content is worked out live from the tasks; approving freezes it in `content`.
+model ClientReport {
+  id              String             @id @default(cuid())
+  clientId        String
+  client          Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  weekStart       DateTime // Sunday, calendar date (UTC midnight)
+  summary         String? // edited summary line; empty = the drafted one
+  excludedTaskIds String[]           @default([]) // done tasks left out of the report
+  includedTaskIds String[]           @default([]) // tasks hidden from client reports that were added back
+  recipientIds    String[]           @default([]) // ClientContact ids
+  recipientsSet   Boolean            @default(false) // false = every contact who gets the report
+  status          ClientReportStatus @default(DRAFT)
+  content         Json? // the report as approved
+  approvedById    String?
+  approvedBy      User?              @relation("ReportApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt      DateTime?
+  sentAt          DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@unique([clientId, weekStart])
 }

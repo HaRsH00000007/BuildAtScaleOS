@@ -7,12 +7,14 @@ import { db } from "@/lib/db";
 import { completionPct, isOpen, sheetSla, dayIn, dateDay } from "@/lib/ops-metrics";
 import { TIME_ZONE } from "@/lib/org";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
+import { draftedLabel, REPORT_STATUS_LABEL, SEND_LABEL, weekLabel } from "@/lib/client-report";
+import { weekReports } from "@/lib/client-report-data";
 import { createQuickProject, deleteClient, saveClient } from "./actions";
 import { ClientProjectForm } from "./client-form";
 
 // Clients & Projects (UI handoff: Clients.html). Tabs for Clients and Projects; a searchable client list with the
 // selected client's figures, projects and contacts; New client, New project and Edit client open as popups.
-// Reports to approve belongs to the Weekly Client RPA module, which is not live yet.
+// Reports to approve lists this week's client reports (drafted Friday 6 PM, approved here, out Saturday 10:00 IST).
 
 const PROJECT_STATUS: Record<string, { label: string; tone: "green" | "amber" | "slate" }> = {
   ACTIVE: { label: "Active", tone: "green" },
@@ -29,7 +31,7 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
   const canProjects = can(user, "projects.manage");
   if (!canClients && !canProjects) redirect("/forbidden");
   const params = await readParams(searchParams);
-  const tab = params.tab === "projects" || !canClients ? "projects" : "clients";
+  const tab = params.tab === "projects" || !canClients ? "projects" : params.tab === "reports" ? "reports" : "clients";
   const href = (o: Record<string, string | undefined>) => withParams("/clients", params, o);
   const now = new Date();
   const today = dayIn(now, TIME_ZONE);
@@ -60,6 +62,9 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
     }),
     db.user.findMany({ where: { status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);
+  const week = canClients ? await weekReports(now) : null;
+  const toApprove = week?.rows.filter((r) => r.report.status === "DRAFT").length ?? 0;
+  const reportOf = (clientId: string) => week?.rows.find((r) => r.report.clientId === clientId);
 
   const projectRows = projects.map((p) => {
     const clientsOf = [p.client, ...p.otherClients.map((o) => o.client)];
@@ -115,6 +120,7 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
         items={[
           ...(canClients ? [{ label: `Clients · ${clients.length}`, href: withParams("/clients", {}, {}), active: tab === "clients" }] : []),
           { label: `Projects · ${projectRows.length}`, href: withParams("/clients", {}, { tab: "projects" }), active: tab === "projects" },
+          ...(canClients ? [{ label: "Reports to approve", href: withParams("/clients", {}, { tab: "reports" }), active: tab === "reports", count: toApprove }] : []),
         ]}
       />
 
@@ -124,7 +130,42 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
         </div>
       )}
 
-      {tab === "clients" ? (
+      {tab === "reports" && week ? (
+        <section aria-label="Reports to approve" className="overflow-hidden rounded-2xl border border-line bg-surface">
+          <div className="border-b border-line-soft px-5 py-4">
+            <h2 className="text-[22px] text-ink">Weekly client reports · {weekLabel(week.week)}</h2>
+            <p className="mt-1 text-[13px] text-muted">
+              Drafted {draftedLabel(week.week)}. Approved reports go out {SEND_LABEL}. Nothing is sent without approval.
+            </p>
+          </div>
+          {week.rows.length === 0 ? (
+            <p className="px-5 py-10 text-center text-sm text-muted">No client gets a report this week. Reports go to clients with an active project and reports switched on.</p>
+          ) : (
+            <ul>
+              {week.rows.map(({ report: r, content }) => {
+                const channel = [r.client.reportByWhatsapp && "WhatsApp", r.client.reportByEmail && "email"].filter(Boolean).join(" + ") || "No channel";
+                const draft = r.status === "DRAFT";
+                return (
+                  <li key={r.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-line-soft px-5 py-3.5 first:border-0 md:grid-cols-[minmax(0,2fr)_140px_120px_200px_auto]">
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium text-ink">{r.client.name}</span>
+                      <span className="block text-xs text-muted">
+                        {content.done.length} done · {content.next.length} upcoming · {content.needs} action{content.needs === 1 ? "" : "s"}
+                      </span>
+                    </span>
+                    <span className="hidden text-[13px] text-muted md:block">{channel}</span>
+                    <span className="hidden text-[13px] text-muted md:block">{r.client.accountLead?.name ?? "No lead"}</span>
+                    <span className={cx("hidden text-[13px] font-semibold md:block", draft ? "text-warn" : "text-good")}>{draft ? "Draft ready" : REPORT_STATUS_LABEL[r.status]}</span>
+                    <LinkButton href={`/clients/reports/${r.id}`} variant={draft ? "primary" : "secondary"} size="sm">
+                      {draft ? "Review" : "View"}
+                    </LinkButton>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      ) : tab === "clients" ? (
         clients.length === 0 ? (
           <EmptyState title="No clients yet">
             <div className="mt-3">
@@ -189,6 +230,23 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
                         <Tile label="Waiting on client" value={stats.waiting} tone={stats.waiting ? "amber" : undefined} />
                       </div>
                     </Card>
+                  );
+                })()}
+
+                {(() => {
+                  const rep = reportOf(selected.id);
+                  if (!rep) return null;
+                  const draft = rep.report.status === "DRAFT";
+                  return (
+                    <Link href={`/clients/reports/${rep.report.id}`} className="flex items-center gap-4 rounded-2xl border border-line bg-surface px-5 py-4 hover:border-ink">
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-medium text-ink">
+                          Weekly report, {weekLabel(week!.week)}: {draft ? "draft ready" : REPORT_STATUS_LABEL[rep.report.status].toLowerCase()}
+                        </span>
+                        <span className="block text-xs text-muted">{draft ? "Needs your approval before Saturday 10:00 IST" : "Open to copy or undo"}</span>
+                      </span>
+                      <span className={cx("text-[13px] font-semibold", draft ? "text-warn" : "text-good")}>{draft ? "Review" : "View"}</span>
+                    </Link>
                   );
                 })()}
 

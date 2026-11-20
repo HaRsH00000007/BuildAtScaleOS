@@ -35,21 +35,21 @@ export function Sidebar({
 }: {
   items: NavItem[];
   orgName: string;
-  counts: { tasks: number };
+  counts: { tasks: number; reports: number };
   user: { name: string; detail: string };
   signOut: () => Promise<void>;
 }) {
   const pathname = usePathname();
   const isActive = (href: string) => pathname === href || pathname.startsWith(href + "/");
   return (
-    <aside className="flex w-[220px] shrink-0 flex-col bg-ink text-on-dark">
+    <aside className="hidden w-[220px] shrink-0 flex-col bg-ink text-on-dark md:flex print:hidden">
       <div className="px-3.5 pt-5 pb-4">
         <AnimatedLogo />
       </div>
       {orgName !== PRODUCT_NAME && <div className="-mt-2 px-5 pb-3 text-xs text-on-dark-muted">{orgName}</div>}
       <nav className="flex-1 space-y-1 overflow-y-auto px-3.5 pb-4">
         {items.map((item) => {
-          const count = item.badge === "tasks" ? counts.tasks : undefined;
+          const count = item.badge ? counts[item.badge] : undefined;
           const active = isActive(item.href);
           return (
             <div key={item.href}>

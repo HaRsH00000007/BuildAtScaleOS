@@ -5,24 +5,25 @@ import { visibleNav } from "./nav";
 describe("visibleNav", () => {
   it("shows an employee the shared Ops screens without admin or manager screens", () => {
     const labels = visibleNav(DEFAULT_ROLES.Employee!.permissions).map((i) => i.label);
-    expect(labels).toEqual(["Projects", "Tasks", "My Tasks", "Daily Desk", "Delivery Canvas", "Performance", "Settings"]);
+    expect(labels).toEqual(["Home", "Projects", "Tasks", "My Tasks", "Daily Desk", "Delivery Canvas", "My performance", "Settings"]);
   });
   it("moves a section heading to the first visible item", () => {
     const items = visibleNav(DEFAULT_ROLES.Employee!.permissions);
-    expect(items[0]!.section).toBe("Ops Tracker");
-    expect(items.slice(1).every((i) => !i.section)).toBe(true);
+    expect(items[0]!.section).toBeUndefined(); // Home sits above the sections
+    expect(items[1]!.section).toBe("Ops Tracker");
+    expect(items.slice(2).every((i) => !i.section)).toBe(true);
   });
   it("gives Management every item with both headings", () => {
     const items = visibleNav(DEFAULT_ROLES.Management!.permissions);
-    expect(items).toHaveLength(13);
+    expect(items).toHaveLength(14);
     expect(items.filter((i) => i.section).map((i) => i.section)).toEqual(["Ops Tracker", "Admin"]);
   });
 });
 
 describe("pipeline-only sidebar (UI handoff)", () => {
-  it("shows employees Tasks and Settings, and admins Clients & Projects too", async () => {
+  it("shows employees Home, Tasks, My performance and Settings, and admins Clients & Projects too", async () => {
     const { PIPELINE_ONLY_NAV } = await import("./nav");
-    expect(visibleNav(DEFAULT_ROLES.Employee!.permissions, PIPELINE_ONLY_NAV).map((i) => i.label)).toEqual(["Tasks", "Settings"]);
-    expect(visibleNav(DEFAULT_ROLES.Management!.permissions, PIPELINE_ONLY_NAV).map((i) => i.label)).toEqual(["Tasks", "Clients & Projects", "Settings"]);
+    expect(visibleNav(DEFAULT_ROLES.Employee!.permissions, PIPELINE_ONLY_NAV).map((i) => i.label)).toEqual(["Home", "Tasks", "My performance", "Settings"]);
+    expect(visibleNav(DEFAULT_ROLES.Management!.permissions, PIPELINE_ONLY_NAV).map((i) => i.label)).toEqual(["Home", "Tasks", "Clients & Projects", "My performance", "Settings"]);
   });
 });

@@ -1,7 +1,9 @@
-// Deployment switches. PIPELINE_ONLY=true publishes the Task Pipeline (plus sign-in) for employees and the admin pages
-// that feed it; the rest of the app stays available locally and in deployments without the flag.
+// Deployment switches. PIPELINE_ONLY=true publishes the UI handoff's screens (Home, Tasks, My performance, sign-in) for
+// employees and the admin pages that feed them; the rest of the app stays available locally and without the flag.
 
-export const PIPELINE_HOME = "/ops/pipeline";
+/** Where a pipeline-only deployment lands, and where pages it does not serve send people. */
+export const PIPELINE_HOME = "/home";
+const PIPELINE = "/ops/pipeline";
 
 export const pipelineOnly = () => process.env.PIPELINE_ONLY === "true";
 
@@ -12,9 +14,9 @@ const TASK_PAGE = /^\/my-tasks\/(new|(?!complete$|report$)[^/]+(\/edit)?)$/;
 // so employees get no access from this list.
 const ADMIN_PAGES = ["/projects", "/people", "/departments", "/clients", "/settings"];
 
-/** Paths a pipeline-only deployment serves: the pipeline (and its CSV export), creating/opening a single task, the admin
- * pages, sign-in and the no-access page. */
+/** Paths a pipeline-only deployment serves: Home, My performance, the pipeline (and its CSV export), creating/opening a
+ * single task, the admin pages, sign-in and the no-access page. */
 export function isPipelineOnlyPath(pathname: string): boolean {
   const within = (page: string) => pathname === page || pathname.startsWith(`${page}/`);
-  return within(PIPELINE_HOME) || TASK_PAGE.test(pathname) || ADMIN_PAGES.some(within) || pathname === "/login" || pathname === "/forbidden";
+  return within(PIPELINE_HOME) || within(PIPELINE) || within("/performance") || within("/inbox") || TASK_PAGE.test(pathname) || ADMIN_PAGES.some(within) || pathname === "/login" || pathname === "/forbidden";
 }

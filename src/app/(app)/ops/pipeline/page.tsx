@@ -1,8 +1,25 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { InlineAction } from "@/components/forms";
-import { ActivityFeed, DeliveryTrio, PanelSection, ReviewRounds, StageBar, stageAside } from "@/components/task-sections";
-import { Avatar, ChipLink, cx, Dot, EmptyState, LinkButton, Modal, Segmented, Stat } from "@/components/ui";
+import {
+  ActivityFeed,
+  DeliveryTrio,
+  PanelSection,
+  ReviewRounds,
+  StageBar,
+  stageAside,
+} from "@/components/task-sections";
+import {
+  Avatar,
+  ChipLink,
+  cx,
+  Dot,
+  EmptyState,
+  LinkButton,
+  Modal,
+  Segmented,
+  Stat,
+} from "@/components/ui";
 import { can, requirePermission, type CurrentUser } from "@/lib/auth";
 import { listBlockerTypes } from "@/lib/blocker-types";
 import { db } from "@/lib/db";
@@ -33,13 +50,25 @@ import {
   type Priority,
   type Sla,
 } from "@/lib/ops-metrics";
-import { monthOptions, PIPELINE_SORTS, pipelineWhere, readPipelineFilters } from "@/lib/ops-pipeline";
+import {
+  monthOptions,
+  PIPELINE_SORTS,
+  pipelineWhere,
+  readPipelineFilters,
+} from "@/lib/ops-pipeline";
 import { TIME_ZONE } from "@/lib/org";
 import { applyChips, CHIPS, inScope } from "@/lib/task-chips";
 import { loadTaskDetail } from "@/lib/task-detail";
 import { taskFormOptions } from "@/lib/task-options";
 import { taskRights } from "@/lib/task-workflow";
-import { actionTarget, allowedActions, type TaskAction, type TaskStatus } from "@/lib/tasks";
+import { unreadCount } from "@/lib/inbox";
+import { InboxBell } from "@/components/mobile-nav";
+import {
+  actionTarget,
+  allowedActions,
+  type TaskAction,
+  type TaskStatus,
+} from "@/lib/tasks";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
 import { createTask } from "../../my-tasks/actions";
 import { TaskForm } from "../../my-tasks/task-forms";
@@ -59,7 +88,18 @@ import {
   updateBlocker,
   updateNotes,
 } from "./actions";
-import { AutoSubmitDate, AutoSubmitSelect, BlockerForm, CommentForm, CopyLinkButton, FilterForm, NotesForm, PreviewLinkCell, ReviewDecisionForm, SubmitRoundForm } from "./pipeline-forms";
+import {
+  AutoSubmitDate,
+  AutoSubmitSelect,
+  BlockerForm,
+  CommentForm,
+  CopyLinkButton,
+  FilterForm,
+  NotesForm,
+  PreviewLinkCell,
+  ReviewDecisionForm,
+  SubmitRoundForm,
+} from "./pipeline-forms";
 
 // Tasks (UI handoff: Tasks.html). Just me / Everyone and a person filter, chips with counts (Open, Due this week,
 // Overdue, Waiting on me, Blocked, Done), client and month filters, a list that opens the task's side panel at
@@ -76,12 +116,38 @@ const STATUS_PILL: Record<TaskStatus, string> = {
   COMPLETED: "bg-good-tint text-good",
   DECLINED: "bg-sunken text-muted",
 };
-const PRIORITY_PILL: Record<Priority, string> = { URGENT: "bg-bad text-on-dark", HIGH: "bg-bad-tint text-bad", NORMAL: "bg-sunken text-ink", LOW: "bg-transparent text-muted ring-1 ring-line" };
-const pill = "inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap";
-const DUE_TEXT: Record<DueTone, string> = { red: "text-bad", amber: "text-warn", ink: "text-ink", grey: "text-muted", green: "text-good" };
-const DUE_DOT: Record<DueTone, string> = { red: "bg-bad", amber: "bg-warn", ink: "bg-ink", grey: "bg-subtle", green: "bg-good" };
-const SLA_PILL: Partial<Record<Sla, string>> = { ON_TIME: "bg-good-tint text-good", OVERDUE: "bg-bad-tint text-bad", LATE: "bg-warn-tint text-warn" };
-const SHEET_SLA_LABEL: Record<Sla, string> = { ...SLA_LABEL, ON_TIME: "On Time", LATE: "Late Completion" };
+const PRIORITY_PILL: Record<Priority, string> = {
+  URGENT: "bg-bad text-on-dark",
+  HIGH: "bg-bad-tint text-bad",
+  NORMAL: "bg-sunken text-ink",
+  LOW: "bg-transparent text-muted ring-1 ring-line",
+};
+const pill =
+  "inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap";
+const DUE_TEXT: Record<DueTone, string> = {
+  red: "text-bad",
+  amber: "text-warn",
+  ink: "text-ink",
+  grey: "text-muted",
+  green: "text-good",
+};
+const DUE_DOT: Record<DueTone, string> = {
+  red: "bg-bad",
+  amber: "bg-warn",
+  ink: "bg-ink",
+  grey: "bg-subtle",
+  green: "bg-good",
+};
+const SLA_PILL: Partial<Record<Sla, string>> = {
+  ON_TIME: "bg-good-tint text-good",
+  OVERDUE: "bg-bad-tint text-bad",
+  LATE: "bg-warn-tint text-warn",
+};
+const SHEET_SLA_LABEL: Record<Sla, string> = {
+  ...SLA_LABEL,
+  ON_TIME: "On Time",
+  LATE: "Late Completion",
+};
 const ACTION_LABEL: Record<TaskAction, string> = {
   start: "Start",
   deny: "Decline",
@@ -93,24 +159,52 @@ const ACTION_LABEL: Record<TaskAction, string> = {
   revert: "Reopen",
   client_review: "Send to client review",
 };
-const selectClass = "h-9 rounded-[10px] border border-line bg-field px-2.5 text-[13px] text-ink outline-none hover:border-ink focus:border-ink";
-const th = "px-3 py-3 first:pl-5 text-left text-[13px] font-normal whitespace-nowrap text-muted";
+const selectClass =
+  "h-9 rounded-[10px] border border-line bg-field px-2.5 text-[13px] text-ink outline-none hover:border-ink focus:border-ink";
+const th =
+  "px-3 py-3 first:pl-5 text-left text-[13px] font-normal whitespace-nowrap text-muted";
 const td = "px-3 py-3.5 first:pl-5 align-middle";
 const EMPTY: Record<string, string> = {
-  waiting: "Nothing is waiting on your review. Tasks land here when someone submits work to you.",
+  waiting:
+    "Nothing is waiting on your review. Tasks land here when someone submits work to you.",
   done: "No finished tasks here yet.",
 };
 
 const taskInclude = {
-  project: { select: { id: true, name: true, client: { select: { id: true, name: true } } } },
+  project: {
+    select: {
+      id: true,
+      name: true,
+      client: { select: { id: true, name: true } },
+    },
+  },
   assignee: { select: { id: true, name: true } },
   reviewer: { select: { id: true, name: true } },
   blockerType: { select: { id: true, name: true } },
 } as const;
 
 /** Status chip; a dropdown of the statuses this user may move the task to next. Moves that need input open the panel. */
-function StatusSelect({ id, code, status, actions, panelHref, blockHref }: { id: string; code: string; status: TaskStatus; actions: TaskAction[]; panelHref: string; blockHref: string }) {
-  if (!actions.length) return <span className={cx(pill, STATUS_PILL[status])}>{PIPELINE_STATUS_LABEL[status]}</span>;
+function StatusSelect({
+  id,
+  code,
+  status,
+  actions,
+  panelHref,
+  blockHref,
+}: {
+  id: string;
+  code: string;
+  status: TaskStatus;
+  actions: TaskAction[];
+  panelHref: string;
+  blockHref: string;
+}) {
+  if (!actions.length)
+    return (
+      <span className={cx(pill, STATUS_PILL[status])}>
+        {PIPELINE_STATUS_LABEL[status]}
+      </span>
+    );
   const tones: Record<string, string> = { "": STATUS_PILL[status] };
   for (const a of actions) tones[a] = STATUS_PILL[actionTarget(a)];
   const links: Record<string, string> = {};
@@ -126,7 +220,13 @@ function StatusSelect({ id, code, status, actions, panelHref, blockHref }: { id:
       name="action"
       value=""
       label={`Status of ${code}`}
-      options={[{ value: "", label: PIPELINE_STATUS_LABEL[status] }, ...actions.map((a) => ({ value: a, label: PIPELINE_STATUS_LABEL[actionTarget(a)] }))]}
+      options={[
+        { value: "", label: PIPELINE_STATUS_LABEL[status] },
+        ...actions.map((a) => ({
+          value: a,
+          label: PIPELINE_STATUS_LABEL[actionTarget(a)],
+        })),
+      ]}
       tones={tones}
       links={links}
     />
@@ -134,25 +234,80 @@ function StatusSelect({ id, code, status, actions, panelHref, blockHref }: { id:
 }
 
 // Half-hour time slots, or blank.
-const TIME_OPTIONS = [{ value: "", label: "—" }, ...TIME_SLOTS.map((s) => ({ value: s, label: formatTimeSlot(s) }))];
-const TIME_TONES = Object.fromEntries(TIME_OPTIONS.map((o) => [o.value, "bg-sunken text-ink"]));
+const TIME_OPTIONS = [
+  { value: "", label: "—" },
+  ...TIME_SLOTS.map((s) => ({ value: s, label: formatTimeSlot(s) })),
+];
+const TIME_TONES = Object.fromEntries(
+  TIME_OPTIONS.map((o) => [o.value, "bg-sunken text-ink"]),
+);
 
-function TimeSelect({ action, id, name, value, label }: { action: (formData: FormData) => Promise<void>; id: string; name: string; value: string | null; label: string }) {
-  return <AutoSubmitSelect action={action} hidden={{ id }} name={name} value={value ?? ""} label={label} options={TIME_OPTIONS} tones={TIME_TONES} />;
+function TimeSelect({
+  action,
+  id,
+  name,
+  value,
+  label,
+}: {
+  action: (formData: FormData) => Promise<void>;
+  id: string;
+  name: string;
+  value: string | null;
+  label: string;
+}) {
+  return (
+    <AutoSubmitSelect
+      action={action}
+      hidden={{ id }}
+      name={name}
+      value={value ?? ""}
+      label={label}
+      options={TIME_OPTIONS}
+      tones={TIME_TONES}
+    />
+  );
 }
 
 /** A summary figure above the list; with `href` it also filters the list. */
-function SummaryCard({ label, value, hint, href, active, tone }: { label: string; value: ReactNode; hint?: string; href?: string; active?: boolean; tone?: "red" }) {
+function SummaryCard({
+  label,
+  value,
+  hint,
+  href,
+  active,
+  tone,
+}: {
+  label: string;
+  value: ReactNode;
+  hint?: string;
+  href?: string;
+  active?: boolean;
+  tone?: "red";
+}) {
   const body = (
     <>
       <div className="text-xs text-muted">{label}</div>
-      <div className={cx("font-display mt-1 text-[28px] leading-none", tone === "red" ? "text-bad" : "text-ink")}>{value}</div>
+      <div
+        className={cx(
+          "font-display mt-1 text-[28px] leading-none",
+          tone === "red" ? "text-bad" : "text-ink",
+        )}
+      >
+        {value}
+      </div>
       {hint && <div className="mt-1 text-xs text-muted">{hint}</div>}
     </>
   );
-  const box = cx("block rounded-xl border px-4 py-3 transition", active ? "border-ink bg-surface" : "border-transparent bg-sunken/70");
+  const box = cx(
+    "block rounded-xl border px-4 py-3 transition",
+    active ? "border-ink bg-surface" : "border-transparent bg-sunken/70",
+  );
   return href ? (
-    <Link href={href} scroll={false} className={cx(box, !active && "hover:border-line")}>
+    <Link
+      href={href}
+      scroll={false}
+      className={cx(box, !active && "hover:border-line")}
+    >
       {body}
     </Link>
   ) : (
@@ -161,34 +316,89 @@ function SummaryCard({ label, value, hint, href, active, tone }: { label: string
 }
 
 // Deadlines are calendar dates stored at UTC midnight, so they are read back in UTC.
-const shortDay = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const shortDay = (d: Date) =>
+  d.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
 
-export default async function TasksPage({ searchParams }: { searchParams: SearchParams }) {
+export default async function TasksPage({
+  searchParams,
+}: {
+  searchParams: SearchParams;
+}) {
   const user = await requirePermission("ops.view");
   const params = await readParams(searchParams);
   const f = readPipelineFilters(params);
-  const href = (o: Record<string, string | undefined>) => withParams("/ops/pipeline", params, o);
+  const href = (o: Record<string, string | undefined>) =>
+    withParams("/ops/pipeline", params, o);
   const now = new Date();
   const today = dayIn(now, TIME_ZONE);
 
   const [loaded, clients, projects, people, blockerTypes] = await Promise.all([
-    db.task.findMany({ where: pipelineWhere(f), orderBy: PIPELINE_SORTS[f.sort]!.orderBy, include: taskInclude }),
-    db.client.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    db.project.findMany({ where: f.client ? { OR: [{ clientId: f.client }, { otherClients: { some: { clientId: f.client } } }] } : {}, orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    db.user.findMany({ where: { status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db.task.findMany({
+      where: pipelineWhere(f),
+      orderBy: PIPELINE_SORTS[f.sort]!.orderBy,
+      include: taskInclude,
+    }),
+    db.client.findMany({
+      orderBy: { name: "asc" },
+      select: { id: true, name: true },
+    }),
+    db.project.findMany({
+      where: f.client
+        ? {
+            OR: [
+              { clientId: f.client },
+              { otherClients: { some: { clientId: f.client } } },
+            ],
+          }
+        : {},
+      orderBy: { name: "asc" },
+      select: { id: true, name: true },
+    }),
+    db.user.findMany({
+      where: { status: "ACTIVE" },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true },
+    }),
     listBlockerTypes(),
   ]);
-  const { counts, shown: tasks } = applyChips(loaded, f.scope, f.chip, user.id, today);
+  const { counts, shown: tasks } = applyChips(
+    loaded,
+    f.scope,
+    f.chip,
+    user.id,
+    today,
+  );
   const summary = pipelineSummary(
     loaded.filter((t) => inScope(f.scope, undefined, t, user.id)),
     now,
     TIME_ZONE,
   );
-  const rights = new Map(await Promise.all(tasks.map(async (t) => [t.id, await taskRights(user, t)] as const)));
+  const rights = new Map(
+    await Promise.all(
+      tasks.map(async (t) => [t.id, await taskRights(user, t)] as const),
+    ),
+  );
 
-  const filtersActive = !!(f.q || f.project || f.priority || f.blocker || f.reviewer || f.status || f.overdue);
+  const filtersActive = !!(
+    f.q ||
+    f.project ||
+    f.priority ||
+    f.blocker ||
+    f.reviewer ||
+    f.status ||
+    f.overdue
+  );
   const finished = summary.onTime + summary.late;
-  const base = { task: undefined, block: undefined, new: undefined, created: undefined };
+  const base = {
+    task: undefined,
+    block: undefined,
+    new: undefined,
+    created: undefined,
+  };
 
   return (
     <div className="mx-auto max-w-[1400px]">
@@ -197,13 +407,41 @@ export default async function TasksPage({ searchParams }: { searchParams: Search
         <div className="flex flex-wrap items-center gap-2">
           <Segmented
             items={[
-              { label: "Just me", href: href({ ...base, scope: undefined, assignee: undefined }), active: f.scope === "mine" },
-              { label: "Everyone", href: href({ ...base, scope: "all", assignee: undefined }), active: f.scope === "all" && !f.assignee },
+              {
+                label: "Just me",
+                href: href({ ...base, scope: undefined, assignee: undefined }),
+                active: f.scope === "mine",
+              },
+              {
+                label: "Everyone",
+                href: href({ ...base, scope: "all", assignee: undefined }),
+                active: f.scope === "all" && !f.assignee,
+              },
             ]}
           />
-          <a href={withParams("/ops/pipeline/export", params, base)} className="flex h-11 items-center rounded-[10px] border border-line bg-field px-4 text-sm font-medium text-ink hover:border-ink">
+          <Link
+            href="/ops/pipeline/insights"
+            className="flex h-11 items-center gap-2 rounded-[10px] border border-line bg-field px-4 text-sm font-medium text-ink hover:border-ink"
+          >
+            <svg
+              aria-hidden
+              viewBox="0 0 24 24"
+              className="size-4 fill-none stroke-current"
+              strokeWidth={1.7}
+            >
+              <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+            </svg>
+            Insights
+          </Link>
+          <a
+            href={withParams("/ops/pipeline/export", params, base)}
+            className="flex h-11 items-center rounded-[10px] border border-line bg-field px-4 text-sm font-medium text-ink hover:border-ink"
+          >
             Export
           </a>
+          <span className="hidden md:block">
+            <InboxBell unread={await unreadCount(user)} />
+          </span>
           <LinkButton href={href({ ...base, new: "1" })} scroll={false}>
             + New task
           </LinkButton>
@@ -213,7 +451,17 @@ export default async function TasksPage({ searchParams }: { searchParams: Search
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
           {CHIPS.map((c) => (
-            <ChipLink key={c.key} href={href({ ...base, chip: c.key, status: undefined, overdue: undefined })} active={f.chip === c.key} count={counts[c.key]}>
+            <ChipLink
+              key={c.key}
+              href={href({
+                ...base,
+                chip: c.key,
+                status: undefined,
+                overdue: undefined,
+              })}
+              active={f.chip === c.key}
+              count={counts[c.key]}
+            >
               {c.label}
             </ChipLink>
           ))}
@@ -221,7 +469,12 @@ export default async function TasksPage({ searchParams }: { searchParams: Search
         <FilterForm>
           <label className="flex items-center gap-1.5 text-[13px] text-muted">
             Person
-            <select name="assignee" defaultValue={f.assignee ?? ""} className={selectClass} aria-label="Person">
+            <select
+              name="assignee"
+              defaultValue={f.assignee ?? ""}
+              className={selectClass}
+              aria-label="Person"
+            >
               <option value="">Anyone</option>
               {people.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -233,7 +486,12 @@ export default async function TasksPage({ searchParams }: { searchParams: Search
           </label>
           <label className="flex items-center gap-1.5 text-[13px] text-muted">
             Client
-            <select name="client" defaultValue={f.client ?? ""} className={selectClass} aria-label="Client">
+            <select
+              name="client"
+              defaultValue={f.client ?? ""}
+              className={selectClass}
+              aria-label="Client"
+            >
               <option value="">All</option>
               {clients.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -244,7 +502,12 @@ export default async function TasksPage({ searchParams }: { searchParams: Search
           </label>
           <label className="flex items-center gap-1.5 text-[13px] text-muted">
             Month
-            <select name="month" defaultValue={f.month} className={selectClass} aria-label="Month">
+            <select
+              name="month"
+              defaultValue={f.month}
+              className={selectClass}
+              aria-label="Month"
+            >
               {monthOptions().map((m) => (
                 <option key={m.value} value={m.value}>
                   {m.value === "all" ? "All time" : m.label}
@@ -253,10 +516,30 @@ export default async function TasksPage({ searchParams }: { searchParams: Search
             </select>
           </label>
           <details className="relative" open={filtersActive || undefined}>
-            <summary className={cx("flex h-9 cursor-pointer list-none items-center rounded-[10px] border px-3 text-[13px]", filtersActive ? "border-ink text-ink" : "border-line text-ink hover:border-ink")}>More filters{filtersActive ? " ·" : ""}</summary>
+            <summary
+              className={cx(
+                "flex h-9 cursor-pointer list-none items-center rounded-[10px] border px-3 text-[13px]",
+                filtersActive
+                  ? "border-ink text-ink"
+                  : "border-line text-ink hover:border-ink",
+              )}
+            >
+              More filters{filtersActive ? " ·" : ""}
+            </summary>
             <div className="absolute right-0 z-30 mt-2 w-[300px] space-y-2.5 rounded-2xl border border-line bg-surface p-4 shadow-xl">
-              <input name="q" defaultValue={f.q} placeholder="Search title or TSK-…" aria-label="Search tasks" className={cx(selectClass, "w-full")} />
-              <select name="project" defaultValue={f.project ?? ""} className={cx(selectClass, "w-full")} aria-label="Project">
+              <input
+                name="q"
+                defaultValue={f.q}
+                placeholder="Search title or TSK-…"
+                aria-label="Search tasks"
+                className={cx(selectClass, "w-full")}
+              />
+              <select
+                name="project"
+                defaultValue={f.project ?? ""}
+                className={cx(selectClass, "w-full")}
+                aria-label="Project"
+              >
                 <option value="">All projects</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -264,7 +547,12 @@ export default async function TasksPage({ searchParams }: { searchParams: Search
                   </option>
                 ))}
               </select>
-              <select name="status" defaultValue={f.status ?? ""} className={cx(selectClass, "w-full")} aria-label="Status">
+              <select
+                name="status"
+                defaultValue={f.status ?? ""}
+                className={cx(selectClass, "w-full")}
+                aria-label="Status"
+              >
                 <option value="">Any status</option>
                 {PIPELINE_STATUSES.map((s) => (
                   <option key={s} value={s}>
@@ -272,7 +560,12 @@ export default async function TasksPage({ searchParams }: { searchParams: Search
                   </option>
                 ))}
               </select>
-              <select name="priority" defaultValue={f.priority ?? ""} className={cx(selectClass, "w-full")} aria-label="Priority">
+              <select
+                name="priority"
+                defaultValue={f.priority ?? ""}
+                className={cx(selectClass, "w-full")}
+                aria-label="Priority"
+              >
                 <option value="">Any priority</option>
                 {PRIORITIES.map((p) => (
                   <option key={p} value={p}>
@@ -280,7 +573,12 @@ export default async function TasksPage({ searchParams }: { searchParams: Search
                   </option>
                 ))}
               </select>
-              <select name="reviewer" defaultValue={f.reviewer ?? ""} className={cx(selectClass, "w-full")} aria-label="Reviewer">
+              <select
+                name="reviewer"
+                defaultValue={f.reviewer ?? ""}
+                className={cx(selectClass, "w-full")}
+                aria-label="Reviewer"
+              >
                 <option value="">Any reviewer</option>
                 {people.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -288,7 +586,12 @@ export default async function TasksPage({ searchParams }: { searchParams: Search
                   </option>
                 ))}
               </select>
-              <select name="blocker" defaultValue={f.blocker ?? ""} className={cx(selectClass, "w-full")} aria-label="Blocker">
+              <select
+                name="blocker"
+                defaultValue={f.blocker ?? ""}
+                className={cx(selectClass, "w-full")}
+                aria-label="Blocker"
+              >
                 <option value="">Any blocker</option>
                 {blockerTypes.map((b) => (
                   <option key={b.id} value={b.id}>
@@ -297,161 +600,415 @@ export default async function TasksPage({ searchParams }: { searchParams: Search
                 ))}
               </select>
               <div className="flex items-center justify-between pt-1">
-                <Link href={withParams("/ops/pipeline", { scope: params.scope, month: params.month, chip: params.chip }, {})} className="text-[13px] text-muted underline underline-offset-2">
+                <Link
+                  href={withParams(
+                    "/ops/pipeline",
+                    {
+                      scope: params.scope,
+                      month: params.month,
+                      chip: params.chip,
+                    },
+                    {},
+                  )}
+                  className="text-[13px] text-muted underline underline-offset-2"
+                >
                   Clear
                 </Link>
-                <button className="h-9 rounded-[10px] bg-ink px-4 text-[13px] font-medium text-on-dark">Apply</button>
+                <button className="h-9 rounded-[10px] bg-ink px-4 text-[13px] font-medium text-on-dark">
+                  Apply
+                </button>
               </div>
             </div>
           </details>
-          {f.scope === "all" && !f.assignee && <input type="hidden" name="scope" value="all" />}
+          {f.scope === "all" && !f.assignee && (
+            <input type="hidden" name="scope" value="all" />
+          )}
           {f.chip && <input type="hidden" name="chip" value={f.chip} />}
           {f.overdue && <input type="hidden" name="overdue" value="1" />}
-          {f.sort !== "due" && <input type="hidden" name="sort" value={f.sort} />}
+          {f.sort !== "due" && (
+            <input type="hidden" name="sort" value={f.sort} />
+          )}
         </FilterForm>
       </div>
 
-      <div className="mb-4 grid grid-cols-2 gap-2.5 md:grid-cols-5">
-        <SummaryCard label="Active" value={summary.total - summary.byStatus.COMPLETED - summary.byStatus.DECLINED} hint={`${summary.total} this ${f.month === "all" ? "period" : "month"}`} />
-        <SummaryCard label="Under review" value={summary.byStatus.PENDING_APPROVAL + summary.byStatus.CLIENT_REVIEW} hint="Incl. client review" href={href({ ...base, chip: undefined, status: "PENDING_APPROVAL", overdue: undefined })} active={f.status === "PENDING_APPROVAL"} />
-        <SummaryCard label="Overdue" value={summary.overdueOpen} hint="Past the due day" href={href({ ...base, chip: "overdue", status: undefined })} active={f.chip === "overdue"} tone={summary.overdueOpen > 0 ? "red" : undefined} />
-        <SummaryCard label="Blocked" value={summary.byStatus.ON_HOLD} hint="Need attention" href={href({ ...base, chip: "blocked", status: undefined })} active={f.chip === "blocked"} />
-        <SummaryCard label="On-time rate" value={formatPct(summary.onTimeRate)} hint={`${summary.onTime} of ${finished} delivered`} />
+      <div className="mb-4 hidden gap-2.5 md:grid md:grid-cols-5">
+        <SummaryCard
+          label="Active"
+          value={
+            summary.total -
+            summary.byStatus.COMPLETED -
+            summary.byStatus.DECLINED
+          }
+          hint={`${summary.total} this ${f.month === "all" ? "period" : "month"}`}
+        />
+        <SummaryCard
+          label="Under review"
+          value={
+            summary.byStatus.PENDING_APPROVAL + summary.byStatus.CLIENT_REVIEW
+          }
+          hint="Incl. client review"
+          href={href({
+            ...base,
+            chip: undefined,
+            status: "PENDING_APPROVAL",
+            overdue: undefined,
+          })}
+          active={f.status === "PENDING_APPROVAL"}
+        />
+        <SummaryCard
+          label="Overdue"
+          value={summary.overdueOpen}
+          hint="Past the due day"
+          href={href({ ...base, chip: "overdue", status: undefined })}
+          active={f.chip === "overdue"}
+          tone={summary.overdueOpen > 0 ? "red" : undefined}
+        />
+        <SummaryCard
+          label="Blocked"
+          value={summary.byStatus.ON_HOLD}
+          hint="Need attention"
+          href={href({ ...base, chip: "blocked", status: undefined })}
+          active={f.chip === "blocked"}
+        />
+        <SummaryCard
+          label="On-time rate"
+          value={formatPct(summary.onTimeRate)}
+          hint={`${summary.onTime} of ${finished} delivered`}
+        />
       </div>
 
       <section className="overflow-hidden rounded-2xl border border-line bg-surface">
         {tasks.length === 0 ? (
           <div className="px-6 py-16 text-center">
-            <p className="font-medium text-ink">{(f.chip && EMPTY[f.chip]) ?? "No tasks match these filters."}</p>
+            <p className="font-medium text-ink">
+              {(f.chip && EMPTY[f.chip]) ?? "No tasks match these filters."}
+            </p>
             <p className="mt-1 text-sm text-muted">
               {f.scope === "mine" && !f.assignee ? (
                 <>
                   You are looking at your own tasks.{" "}
-                  <Link href={href({ ...base, scope: "all" })} className="text-ink underline underline-offset-2">
+                  <Link
+                    href={href({ ...base, scope: "all" })}
+                    className="text-ink underline underline-offset-2"
+                  >
                     See everyone&apos;s
                   </Link>
                   .
                 </>
               ) : (
-                <Link href={href({ ...base, chip: "open", status: undefined, overdue: undefined, q: undefined, project: undefined, priority: undefined, blocker: undefined, reviewer: undefined })} className="text-ink underline underline-offset-2">
+                <Link
+                  href={href({
+                    ...base,
+                    chip: "open",
+                    status: undefined,
+                    overdue: undefined,
+                    q: undefined,
+                    project: undefined,
+                    priority: undefined,
+                    blocker: undefined,
+                    reviewer: undefined,
+                  })}
+                  className="text-ink underline underline-offset-2"
+                >
                   Show all open tasks
                 </Link>
               )}
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-sm">
-              <thead className="border-b border-line">
-                <tr>
-                  <th className={th}>Task</th>
-                  <th className={th}>Assignee</th>
-                  <th className={th}>Status</th>
-                  <th className={th}>Priority</th>
-                  <th className={th}>Due</th>
-                  <th className={th}>Preview</th>
-                  <th className={th}>Delivery</th>
-                  <th className={th}>
-                    <span className="sr-only">Open</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line-soft">
-                {tasks.map((t) => {
-                  const r = rights.get(t.id)!;
-                  const actions = allowedActions(t.status, r);
-                  const sla = sheetSla(t, now, TIME_ZONE);
-                  const due = dueText({ ...t, blockerName: t.blockerType?.name }, now, TIME_ZONE);
-                  const open = href({ ...base, task: t.code });
-                  const selected = params.task === t.code || params.task === t.id;
-                  return (
-                    <tr key={t.id} className={cx("transition-colors hover:bg-selected/60", selected && "bg-selected")}>
-                      <td className={cx(td, "max-w-[260px] xl:max-w-[380px]")}>
-                        <div className="flex items-center gap-3">
-                          <Dot className={DUE_DOT[due.tone]} />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <Link href={open} scroll={false} className="truncate font-medium text-ink hover:underline" title={t.title}>
-                                {t.title}
-                              </Link>
-                              {t.revisionCount > 0 && <span className="shrink-0 rounded-full border border-line px-1.5 text-[11px] text-muted">Rev {t.revisionCount}</span>}
-                            </div>
-                            <div className="mt-0.5 truncate text-xs text-muted" title={`${t.project.name} · ${t.project.client.name}`}>
-                              {t.code} · {t.project.name}
-                              {t.notes && <span title={t.notes}> · note</span>}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-                      <td className={td}>
-                        <span className="flex items-center gap-2 whitespace-nowrap text-ink">
-                          <Avatar name={t.assignee.name} size="sm" /> {t.assignee.name}
+          <>
+            {/* Phones: one card per task (UI handoff: MTasks.html); the panel opens on tap. */}
+            <ul className="divide-y divide-line-soft md:hidden">
+              {tasks.map((t) => {
+                const due = dueText(
+                  { ...t, blockerName: t.blockerType?.name },
+                  now,
+                  TIME_ZONE,
+                );
+                return (
+                  <li key={t.id}>
+                    <Link
+                      href={href({ ...base, task: t.code })}
+                      scroll={false}
+                      className="flex items-center gap-3 px-4 py-3 active:bg-selected"
+                    >
+                      <Dot className={DUE_DOT[due.tone]} />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2">
+                          <span className="truncate text-sm font-medium text-ink">
+                            {t.title}
+                          </span>
+                          {t.revisionCount > 0 && (
+                            <span className="shrink-0 rounded-full border border-line px-1.5 text-[11px] text-muted">
+                              Rev {t.revisionCount}
+                            </span>
+                          )}
                         </span>
-                      </td>
-                      <td className={cx(td, "whitespace-nowrap")}>
-                        <StatusSelect id={t.id} code={t.code} status={t.status} actions={actions} panelHref={open} blockHref={href({ ...base, task: t.code, block: "1" })} />
-                      </td>
-                      <td className={td}>
-                        {r.isAssigner ? (
-                          <AutoSubmitSelect action={setPriority} hidden={{ id: t.id }} name="priority" value={t.priority} label={`Priority of ${t.code}`} options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p] }))} tones={PRIORITY_PILL} />
-                        ) : (
-                          <span className={cx(pill, PRIORITY_PILL[t.priority])}>{PRIORITY_LABEL[t.priority]}</span>
+                        <span className="mt-0.5 block truncate text-xs text-muted">
+                          {t.code} · {t.assignee.name} ·{" "}
+                          {PIPELINE_STATUS_LABEL[t.status]}
+                        </span>
+                      </span>
+                      <span
+                        className={cx(
+                          "shrink-0 text-right text-xs font-semibold whitespace-nowrap",
+                          DUE_TEXT[due.tone],
                         )}
-                      </td>
-                      <td className={cx(td, "whitespace-nowrap")}>
-                        <div className={cx("text-xs font-semibold", DUE_TEXT[due.tone])}>{due.label}</div>
-                        {t.deadline && (
-                          <div className="mt-0.5 text-xs text-muted">
-                            {shortDay(t.deadline)}
-                            {t.deadlineTime && ` · ${formatTimeSlot(t.deadlineTime)}`}
+                      >
+                        {due.label}
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="relative hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[980px] text-sm">
+                <thead className="border-b border-line">
+                  <tr>
+                    <th className={th}>Task</th>
+                    <th className={th}>Assignee</th>
+                    <th className={th}>Status</th>
+                    <th className={th}>Priority</th>
+                    <th className={th}>Due</th>
+                    <th className={th}>Preview</th>
+                    <th className={th}>Delivery</th>
+                    <th className={th}>
+                      <span className="sr-only">Open</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line-soft">
+                  {tasks.map((t) => {
+                    const r = rights.get(t.id)!;
+                    const actions = allowedActions(t.status, r);
+                    const sla = sheetSla(t, now, TIME_ZONE);
+                    const due = dueText(
+                      { ...t, blockerName: t.blockerType?.name },
+                      now,
+                      TIME_ZONE,
+                    );
+                    const open = href({ ...base, task: t.code });
+                    const selected =
+                      params.task === t.code || params.task === t.id;
+                    return (
+                      <tr
+                        key={t.id}
+                        className={cx(
+                          "transition-colors hover:bg-selected/60",
+                          selected && "bg-selected",
+                        )}
+                      >
+                        <td
+                          className={cx(td, "max-w-[260px] xl:max-w-[380px]")}
+                        >
+                          <div className="flex items-center gap-3">
+                            <Dot className={DUE_DOT[due.tone]} />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <Link
+                                  href={open}
+                                  scroll={false}
+                                  className="truncate font-medium text-ink hover:underline"
+                                  title={t.title}
+                                >
+                                  {t.title}
+                                </Link>
+                                {t.revisionCount > 0 && (
+                                  <span className="shrink-0 rounded-full border border-line px-1.5 text-[11px] text-muted">
+                                    Rev {t.revisionCount}
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className="mt-0.5 truncate text-xs text-muted"
+                                title={`${t.project.name} · ${t.project.client.name}`}
+                              >
+                                {t.code} · {t.project.name}
+                                {t.notes && (
+                                  <span title={t.notes}> · note</span>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                        )}
-                      </td>
-                      <td className={cx(td, "whitespace-nowrap")}>
-                        <PreviewLinkCell key={t.previewLink ?? ""} action={setPreviewLink.bind(null, t.id)} link={t.previewLink} canEdit={r.isAssignee || r.isAssigner || r.isReviewer} taskLabel={`${t.code} · ${t.title}`} />
-                      </td>
-                      <td className={cx(td, "whitespace-nowrap")}>{SLA_PILL[sla] ? <span className={cx(pill, SLA_PILL[sla])}>{SHEET_SLA_LABEL[sla]}</span> : <span className="text-xs text-muted">{SHEET_SLA_LABEL[sla]}</span>}</td>
-                      <td className={cx(td, "w-10 pr-4 pl-0 text-right")}>
-                        <Link href={open} scroll={false} aria-label={`Open ${t.code}`} className="inline-flex size-7 items-center justify-center rounded-full bg-sunken text-xs font-semibold text-ink hover:bg-ink hover:text-on-dark">
-                          ›
-                        </Link>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                        <td className={td}>
+                          <span className="flex items-center gap-2 whitespace-nowrap text-ink">
+                            <Avatar name={t.assignee.name} size="sm" />{" "}
+                            {t.assignee.name}
+                          </span>
+                        </td>
+                        <td className={cx(td, "whitespace-nowrap")}>
+                          <StatusSelect
+                            id={t.id}
+                            code={t.code}
+                            status={t.status}
+                            actions={actions}
+                            panelHref={open}
+                            blockHref={href({
+                              ...base,
+                              task: t.code,
+                              block: "1",
+                            })}
+                          />
+                        </td>
+                        <td className={td}>
+                          {r.isAssigner ? (
+                            <AutoSubmitSelect
+                              action={setPriority}
+                              hidden={{ id: t.id }}
+                              name="priority"
+                              value={t.priority}
+                              label={`Priority of ${t.code}`}
+                              options={PRIORITIES.map((p) => ({
+                                value: p,
+                                label: PRIORITY_LABEL[p],
+                              }))}
+                              tones={PRIORITY_PILL}
+                            />
+                          ) : (
+                            <span
+                              className={cx(pill, PRIORITY_PILL[t.priority])}
+                            >
+                              {PRIORITY_LABEL[t.priority]}
+                            </span>
+                          )}
+                        </td>
+                        <td className={cx(td, "whitespace-nowrap")}>
+                          <div
+                            className={cx(
+                              "text-xs font-semibold",
+                              DUE_TEXT[due.tone],
+                            )}
+                          >
+                            {due.label}
+                          </div>
+                          {t.deadline && (
+                            <div className="mt-0.5 text-xs text-muted">
+                              {shortDay(t.deadline)}
+                              {t.deadlineTime &&
+                                ` · ${formatTimeSlot(t.deadlineTime)}`}
+                            </div>
+                          )}
+                        </td>
+                        <td className={cx(td, "whitespace-nowrap")}>
+                          <PreviewLinkCell
+                            key={t.previewLink ?? ""}
+                            action={setPreviewLink.bind(null, t.id)}
+                            link={t.previewLink}
+                            canEdit={
+                              r.isAssignee || r.isAssigner || r.isReviewer
+                            }
+                            taskLabel={`${t.code} · ${t.title}`}
+                          />
+                        </td>
+                        <td className={cx(td, "whitespace-nowrap")}>
+                          {SLA_PILL[sla] ? (
+                            <span className={cx(pill, SLA_PILL[sla])}>
+                              {SHEET_SLA_LABEL[sla]}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-muted">
+                              {SHEET_SLA_LABEL[sla]}
+                            </span>
+                          )}
+                        </td>
+                        <td className={cx(td, "w-10 pr-4 pl-0 text-right")}>
+                          <Link
+                            href={open}
+                            scroll={false}
+                            aria-label={`Open ${t.code}`}
+                            className="inline-flex size-7 items-center justify-center rounded-full bg-sunken text-xs font-semibold text-ink hover:bg-ink hover:text-on-dark"
+                          >
+                            ›
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
         <p className="border-t border-line-soft px-5 py-3 text-[13px] text-muted">
-          {f.chip === "open" ? "Done tasks are hidden. Pick the Done chip to see them. " : ""}
-          {tasks.length} {tasks.length === 1 ? "task" : "tasks"} · {f.month === "all" ? "all time" : monthLabel(f.month)} · times in IST
+          {f.chip === "open"
+            ? "Done tasks are hidden. Pick the Done chip to see them. "
+            : ""}
+          {tasks.length} {tasks.length === 1 ? "task" : "tasks"} ·{" "}
+          {f.month === "all" ? "all time" : monthLabel(f.month)} · times in IST
         </p>
       </section>
 
-      {params.task && <TaskPanel user={user} taskKey={params.task} blockMode={params.block === "1"} closeHref={href(base)} panelHref={(o) => href({ ...base, task: params.task, ...o })} people={people} blockerTypes={blockerTypes} />}
-      {params.new === "1" && <NewTaskPopup user={user} projectId={params.projectId} created={params.created} closeHref={href({ ...base, projectId: undefined })} />}
+      {params.task && (
+        <TaskPanel
+          user={user}
+          taskKey={params.task}
+          blockMode={params.block === "1"}
+          closeHref={href(base)}
+          panelHref={(o) => href({ ...base, task: params.task, ...o })}
+          people={people}
+          blockerTypes={blockerTypes}
+        />
+      )}
+      {params.new === "1" && (
+        <NewTaskPopup
+          user={user}
+          projectId={params.projectId}
+          created={params.created}
+          closeHref={href({ ...base, projectId: undefined })}
+        />
+      )}
     </div>
   );
 }
 
-async function NewTaskPopup({ user, projectId, created, closeHref }: { user: CurrentUser; projectId?: string; created?: string; closeHref: string }) {
+async function NewTaskPopup({
+  user,
+  projectId,
+  created,
+  closeHref,
+}: {
+  user: CurrentUser;
+  projectId?: string;
+  created?: string;
+  closeHref: string;
+}) {
   const options = await taskFormOptions(user);
   return (
     <Modal title="New task" closeHref={closeHref}>
-      {created && <p className="-mt-1 mb-4 rounded-[10px] bg-good-tint px-3 py-2 text-sm text-good">Created {created}. Add the next one.</p>}
+      {created && (
+        <p className="-mt-1 mb-4 rounded-[10px] bg-good-tint px-3 py-2 text-sm text-good">
+          Created {created}. Add the next one.
+        </p>
+      )}
       {options.projects.length === 0 ? (
-        <EmptyState title={can(user, "projects.manage") ? "Every task belongs to a project, so create a project first" : "You are not a member of any active project"}>
+        <EmptyState
+          title={
+            can(user, "projects.manage")
+              ? "Every task belongs to a project, so create a project first"
+              : "You are not a member of any active project"
+          }
+        >
           {can(user, "projects.manage") ? (
             <div className="mt-3">
-              <LinkButton href="/clients?tab=projects&new=project">New project</LinkButton>
+              <LinkButton href="/clients?tab=projects&new=project">
+                New project
+              </LinkButton>
             </div>
           ) : (
             "Ask a manager to add you to one."
           )}
         </EmptyState>
       ) : (
-        <TaskForm action={createTask} options={options} defaultProjectId={projectId} currentUserId={user.id} returnTo={closeHref} cancelHref={closeHref} />
+        <TaskForm
+          action={createTask}
+          options={options}
+          defaultProjectId={projectId}
+          currentUserId={user.id}
+          returnTo={closeHref}
+          cancelHref={closeHref}
+        />
       )}
     </Modal>
   );
@@ -479,7 +1036,14 @@ async function TaskPanel({
     where: { OR: [{ code: taskKey }, { id: taskKey }] },
     include: {
       ...taskInclude,
-      project: { select: { id: true, name: true, client: { select: { id: true, name: true } }, otherClients: { select: { client: { select: { name: true } } } } } },
+      project: {
+        select: {
+          id: true,
+          name: true,
+          client: { select: { id: true, name: true } },
+          otherClients: { select: { client: { select: { name: true } } } },
+        },
+      },
       assignedBy: { select: { name: true } },
       taskType: { select: { name: true } },
       timeEntries: { select: { hours: true } },
@@ -487,22 +1051,35 @@ async function TaskPanel({
   });
   if (!t) return null;
   const now = new Date();
-  const [r, detail] = await Promise.all([taskRights(user, t), loadTaskDetail(t, now)]);
+  const [r, detail] = await Promise.all([
+    taskRights(user, t),
+    loadTaskDetail(t, now),
+  ]);
   const actions = allowedActions(t.status, r);
-  const due = dueText({ ...t, blockerName: t.blockerType?.name }, now, TIME_ZONE);
+  const due = dueText(
+    { ...t, blockerName: t.blockerType?.name },
+    now,
+    TIME_ZONE,
+  );
   const sla = sheetSla(t, now, TIME_ZONE);
   const logged = t.timeEntries.reduce((s, e) => s + Number(e.hours), 0);
   const variance = commitmentVarianceDays(t, TIME_ZONE);
-  const canEditBlocker = t.status === "ON_HOLD" && (r.isAssignee || r.isAssigner);
+  const canEditBlocker =
+    t.status === "ON_HOLD" && (r.isAssignee || r.isAssigner);
   const canEditNotes = r.isAssignee || r.isAssigner || r.isReviewer;
   const canCommit = r.isAssignee || r.isAssigner;
   const blocking = blockMode && actions.includes("hold");
   const canSubmit = actions.includes("complete");
   const canDecide = actions.includes("approve");
-  const otherActions = actions.filter((a) => !["complete", "approve", "reject", "client_review"].includes(a));
+  const otherActions = actions.filter(
+    (a) => !["complete", "approve", "reject", "client_review"].includes(a),
+  );
   const nextRound = detail.rounds.length + 1;
   const lastRound = detail.rounds.at(-1);
-  const clients = [t.project.client.name, ...t.project.otherClients.map((c) => c.client.name)].join(", ");
+  const clients = [
+    t.project.client.name,
+    ...t.project.otherClients.map((c) => c.client.name),
+  ].join(", ");
   const fact = (label: string, value: ReactNode) => (
     <div>
       <dt className="text-[13px] text-muted">{label}</dt>
@@ -521,31 +1098,66 @@ async function TaskPanel({
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end">
-      <Link href={closeHref} className="absolute inset-0 bg-[#3A3934]/40" aria-label="Close task details" scroll={false} />
+      <Link
+        href={closeHref}
+        className="absolute inset-0 bg-[#3A3934]/40"
+        aria-label="Close task details"
+        scroll={false}
+      />
       <aside className="relative z-10 h-full w-full max-w-[460px] overflow-y-auto border-l border-line bg-surface shadow-2xl">
         <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-4">
           <div className="min-w-0">
             <div className="text-[13px] text-muted">
               {t.code} · {clients} › {t.project.name}
             </div>
-            <h2 className="mt-1 text-[22px] leading-tight font-semibold text-ink">{t.title}</h2>
+            <h2 className="mt-1 text-[22px] leading-tight font-semibold text-ink">
+              {t.title}
+            </h2>
           </div>
           <div className="flex shrink-0 gap-1.5">
             <CopyLinkButton path={`/ops/pipeline?task=${t.code}`} />
-            <Link href={closeHref} scroll={false} className="flex h-9 w-9 items-center justify-center rounded-[10px] border border-line text-ink hover:border-ink" aria-label="Close">
+            <Link
+              href={closeHref}
+              scroll={false}
+              className="flex h-9 w-9 items-center justify-center rounded-[10px] border border-line text-ink hover:border-ink"
+              aria-label="Close"
+            >
               ×
             </Link>
           </div>
         </div>
 
         <dl className="grid grid-cols-2 gap-x-4 gap-y-4 border-t border-line-soft px-5 py-5">
-          {fact("Status", <StatusSelect id={t.id} code={t.code} status={t.status} actions={actions} panelHref={panelHref({})} blockHref={panelHref({ block: "1" })} />)}
+          {fact(
+            "Status",
+            <StatusSelect
+              id={t.id}
+              code={t.code}
+              status={t.status}
+              actions={actions}
+              panelHref={panelHref({})}
+              blockHref={panelHref({ block: "1" })}
+            />,
+          )}
           {fact(
             "Priority",
             r.isAssigner ? (
-              <AutoSubmitSelect action={setPriority} hidden={{ id: t.id }} name="priority" value={t.priority} label="Priority" options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p] }))} tones={PRIORITY_PILL} />
+              <AutoSubmitSelect
+                action={setPriority}
+                hidden={{ id: t.id }}
+                name="priority"
+                value={t.priority}
+                label="Priority"
+                options={PRIORITIES.map((p) => ({
+                  value: p,
+                  label: PRIORITY_LABEL[p],
+                }))}
+                tones={PRIORITY_PILL}
+              />
             ) : (
-              <span className={cx(pill, PRIORITY_PILL[t.priority])}>{PRIORITY_LABEL[t.priority]}</span>
+              <span className={cx(pill, PRIORITY_PILL[t.priority])}>
+                {PRIORITY_LABEL[t.priority]}
+              </span>
             ),
           )}
           {fact("Assignee", t.assignee.name)}
@@ -559,7 +1171,12 @@ async function TaskPanel({
                 value={t.reviewerId ?? ""}
                 label="Reviewer"
                 className="w-full"
-                options={[{ value: "", label: "No reviewer" }, ...people.filter((p) => p.id !== t.assigneeId).map((p) => ({ value: p.id, label: p.name }))]}
+                options={[
+                  { value: "", label: "No reviewer" },
+                  ...people
+                    .filter((p) => p.id !== t.assigneeId)
+                    .map((p) => ({ value: p.id, label: p.name })),
+                ]}
               />
             ) : (
               (t.reviewer?.name ?? `${t.assignedBy.name} (assigned it)`)
@@ -569,43 +1186,85 @@ async function TaskPanel({
             "Due",
             <span className="flex flex-wrap items-center gap-2">
               {t.deadline ? shortDay(t.deadline) : "No due date"}
-              {t.deadline && <span className={cx("rounded-full border px-2 py-0.5 text-[11px] font-semibold", DUE_TEXT[due.tone])}>{due.label}</span>}
+              {t.deadline && (
+                <span
+                  className={cx(
+                    "rounded-full border px-2 py-0.5 text-[11px] font-semibold",
+                    DUE_TEXT[due.tone],
+                  )}
+                >
+                  {due.label}
+                </span>
+              )}
             </span>,
           )}
-          {fact("Type · format", [t.taskType?.name, t.assetFormat].filter(Boolean).join(" · ") || "—")}
+          {fact(
+            "Type · format",
+            [t.taskType?.name, t.assetFormat].filter(Boolean).join(" · ") ||
+              "—",
+          )}
         </dl>
 
-        {t.description && <p className="border-t border-line-soft px-5 py-4 text-sm whitespace-pre-line text-ink">{t.description}</p>}
+        {t.description && (
+          <p className="border-t border-line-soft px-5 py-4 text-sm whitespace-pre-line text-ink">
+            {t.description}
+          </p>
+        )}
 
         {blocking ? (
           <PanelSection title="Block this task" tint>
-            <BlockerForm action={blockTask.bind(null, t.id)} blockerTypes={blockerTypes} submitLabel="Block task" />
+            <BlockerForm
+              action={blockTask.bind(null, t.id)}
+              blockerTypes={blockerTypes}
+              submitLabel="Block task"
+            />
           </PanelSection>
         ) : canDecide && (r.isReviewer || r.isAssigner) ? (
           <PanelSection tint>
-            <ReviewDecisionForm action={decideReview.bind(null, t.id)} round={lastRound?.round ?? 1} link={lastRound?.link ?? t.previewLink} clientStage={t.status === "CLIENT_REVIEW"} />
+            <ReviewDecisionForm
+              action={decideReview.bind(null, t.id)}
+              round={lastRound?.round ?? 1}
+              link={lastRound?.link ?? t.previewLink}
+              clientStage={t.status === "CLIENT_REVIEW"}
+            />
           </PanelSection>
         ) : canSubmit ? (
           <PanelSection tint>
-            {t.status === "IN_PROGRESS" && lastRound?.outcome === "CHANGES" && lastRound.feedback && (
-              <p className="mb-3 rounded-[10px] bg-surface px-3 py-2 text-sm text-ink">
-                <span className="font-medium">Changes asked:</span> {lastRound.feedback}
-              </p>
-            )}
-            <SubmitRoundForm action={submitForReview.bind(null, t.id)} round={nextRound} link={t.previewLink} />
+            {t.status === "IN_PROGRESS" &&
+              lastRound?.outcome === "CHANGES" &&
+              lastRound.feedback && (
+                <p className="mb-3 rounded-[10px] bg-surface px-3 py-2 text-sm text-ink">
+                  <span className="font-medium">Changes asked:</span>{" "}
+                  {lastRound.feedback}
+                </p>
+              )}
+            <SubmitRoundForm
+              action={submitForReview.bind(null, t.id)}
+              round={nextRound}
+              link={t.previewLink}
+            />
           </PanelSection>
         ) : isInReview(t.status) ? (
           <PanelSection tint>
             <p className="text-sm text-ink">
-              Round {lastRound?.round ?? 1} is with {t.status === "CLIENT_REVIEW" ? "the client" : (t.reviewer?.name ?? t.assignedBy.name)}.
+              Round {lastRound?.round ?? 1} is with{" "}
+              {t.status === "CLIENT_REVIEW"
+                ? "the client"
+                : (t.reviewer?.name ?? t.assignedBy.name)}
+              .
             </p>
           </PanelSection>
         ) : t.status === "REJECTED" && lastRound?.feedback ? (
           <PanelSection tint>
             <p className="text-sm text-ink">
-              <span className="font-medium">Changes asked:</span> {lastRound.feedback}
+              <span className="font-medium">Changes asked:</span>{" "}
+              {lastRound.feedback}
             </p>
-            {r.isAssignee && <p className="mt-1 text-xs text-muted">Resume the task to work on round {nextRound}.</p>}
+            {r.isAssignee && (
+              <p className="mt-1 text-xs text-muted">
+                Resume the task to work on round {nextRound}.
+              </p>
+            )}
           </PanelSection>
         ) : null}
 
@@ -613,11 +1272,24 @@ async function TaskPanel({
           <div className="flex flex-wrap gap-1.5 border-t border-line-soft px-5 py-4">
             {otherActions.map((a) =>
               a === "hold" ? (
-                <LinkButton key={a} href={panelHref({ block: "1" })} variant="secondary" size="sm" scroll={false}>
+                <LinkButton
+                  key={a}
+                  href={panelHref({ block: "1" })}
+                  variant="secondary"
+                  size="sm"
+                  scroll={false}
+                >
                   {ACTION_LABEL[a]}
                 </LinkButton>
               ) : (
-                <InlineAction key={a} action={moveTask} hidden={{ id: t.id, action: a }} variant={a === "start" || a === "resume" ? "primary" : "secondary"}>
+                <InlineAction
+                  key={a}
+                  action={moveTask}
+                  hidden={{ id: t.id, action: a }}
+                  variant={
+                    a === "start" || a === "resume" ? "primary" : "secondary"
+                  }
+                >
                   {ACTION_LABEL[a]}
                 </InlineAction>
               ),
@@ -632,7 +1304,11 @@ async function TaskPanel({
                 key={t.blockerTypeId} // remount after a save so the select shows the saved (possibly new) reason
                 action={updateBlocker.bind(null, t.id)}
                 blockerTypes={blockerTypes}
-                initial={{ blockerTypeId: t.blockerTypeId, blockerNote: t.blockerNote, clientAction: t.clientAction }}
+                initial={{
+                  blockerTypeId: t.blockerTypeId,
+                  blockerNote: t.blockerNote,
+                  clientAction: t.clientAction,
+                }}
                 submitLabel="Save blocker"
               />
             ) : (
@@ -645,56 +1321,181 @@ async function TaskPanel({
           </PanelSection>
         )}
 
-        <PanelSection title="Time in each stage" aside={stageAside(detail.stages)}>
+        <PanelSection
+          title="Time in each stage"
+          aside={stageAside(detail.stages)}
+        >
           <StageBar stages={detail.stages} />
         </PanelSection>
 
-        <PanelSection title={`Review rounds · ${t.revisionCount} ${t.revisionCount === 1 ? "revision" : "revisions"}`}>
+        <PanelSection
+          title={`Review rounds · ${t.revisionCount} ${t.revisionCount === 1 ? "revision" : "revisions"}`}
+        >
           <ReviewRounds rounds={detail.rounds} now={now} />
         </PanelSection>
 
         <PanelSection>
           <DeliveryTrio kpis={detail.kpis} />
           <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <Stat label="Net turnaround" value={formatHoursDecimal(netTurnaroundHours(t, TIME_ZONE))} />
-            <Stat label="Review wait" value={formatHoursDecimal(detail.kpis.reviewWait)} />
-            <Stat label="Commitment var. (days)" value={formatVariance(variance)} tone={variance == null ? undefined : variance > 0 ? "red" : "green"} />
-            <Stat label="SLA" value={SHEET_SLA_LABEL[sla]} tone={sla === "ON_TIME" ? "green" : sla === "LATE" || sla === "OVERDUE" ? "red" : undefined} />
-            <Stat label="Completion time" value={formatDuration(turnaroundHours(t))} />
+            <Stat
+              label="Net turnaround"
+              value={formatHoursDecimal(netTurnaroundHours(t, TIME_ZONE))}
+            />
+            <Stat
+              label="Review wait"
+              value={formatHoursDecimal(detail.kpis.reviewWait)}
+            />
+            <Stat
+              label="Commitment var. (days)"
+              value={formatVariance(variance)}
+              tone={
+                variance == null ? undefined : variance > 0 ? "red" : "green"
+              }
+            />
+            <Stat
+              label="SLA"
+              value={SHEET_SLA_LABEL[sla]}
+              tone={
+                sla === "ON_TIME"
+                  ? "green"
+                  : sla === "LATE" || sla === "OVERDUE"
+                    ? "red"
+                    : undefined
+              }
+            />
+            <Stat
+              label="Completion time"
+              value={formatDuration(turnaroundHours(t))}
+            />
             <Stat label="Time logged" value={formatHours(logged)} />
           </div>
           <div className="mt-3 flex items-center justify-between gap-2">
             <span className="text-sm text-muted">Preview link</span>
-            <PreviewLinkCell key={t.previewLink ?? ""} action={setPreviewLink.bind(null, t.id)} link={t.previewLink} canEdit={canEditNotes} taskLabel={`${t.code} · ${t.title}`} />
+            <PreviewLinkCell
+              key={t.previewLink ?? ""}
+              action={setPreviewLink.bind(null, t.id)}
+              link={t.previewLink}
+              canEdit={canEditNotes}
+              taskLabel={`${t.code} · ${t.title}`}
+            />
           </div>
         </PanelSection>
 
         <PanelSection title="Schedule">
           <div className="divide-y divide-line-soft">
-            {scheduleRow("Assigned", r.isAssigner ? <AutoSubmitDate action={setTaskDates} hidden={{ id: t.id }} name="assignedDate" value={dayIn(t.assignedDate, TIME_ZONE)} label="Assigned date" required /> : formatDayIn(t.assignedDate, TIME_ZONE))}
+            {scheduleRow(
+              "Assigned",
+              r.isAssigner ? (
+                <AutoSubmitDate
+                  action={setTaskDates}
+                  hidden={{ id: t.id }}
+                  name="assignedDate"
+                  value={dayIn(t.assignedDate, TIME_ZONE)}
+                  label="Assigned date"
+                  required
+                />
+              ) : (
+                formatDayIn(t.assignedDate, TIME_ZONE)
+              ),
+            )}
             {scheduleRow(
               "Deadline",
-              r.isAssigner ? <AutoSubmitDate action={setTaskDates} hidden={{ id: t.id }} name="deadline" value={t.deadline ? dateDay(t.deadline) : ""} label="Deadline date" /> : formatDate(t.deadline),
-              r.isAssigner ? <TimeSelect action={setDeadlineTime} id={t.id} name="deadlineTime" value={t.deadlineTime} label="Deadline time" /> : formatTimeSlot(t.deadlineTime),
+              r.isAssigner ? (
+                <AutoSubmitDate
+                  action={setTaskDates}
+                  hidden={{ id: t.id }}
+                  name="deadline"
+                  value={t.deadline ? dateDay(t.deadline) : ""}
+                  label="Deadline date"
+                />
+              ) : (
+                formatDate(t.deadline)
+              ),
+              r.isAssigner ? (
+                <TimeSelect
+                  action={setDeadlineTime}
+                  id={t.id}
+                  name="deadlineTime"
+                  value={t.deadlineTime}
+                  label="Deadline time"
+                />
+              ) : (
+                formatTimeSlot(t.deadlineTime)
+              ),
             )}
             {scheduleRow(
               "Editor committed",
-              canCommit ? <AutoSubmitDate action={setCommitment} hidden={{ id: t.id }} name="committedDate" value={t.committedDate ? dateDay(t.committedDate) : ""} label="Editor committed date" /> : formatDate(t.committedDate),
-              canCommit ? <TimeSelect action={setCommitment} id={t.id} name="committedTime" value={t.committedTime} label="Editor committed time" /> : formatTimeSlot(t.committedTime),
+              canCommit ? (
+                <AutoSubmitDate
+                  action={setCommitment}
+                  hidden={{ id: t.id }}
+                  name="committedDate"
+                  value={t.committedDate ? dateDay(t.committedDate) : ""}
+                  label="Editor committed date"
+                />
+              ) : (
+                formatDate(t.committedDate)
+              ),
+              canCommit ? (
+                <TimeSelect
+                  action={setCommitment}
+                  id={t.id}
+                  name="committedTime"
+                  value={t.committedTime}
+                  label="Editor committed time"
+                />
+              ) : (
+                formatTimeSlot(t.committedTime)
+              ),
             )}
             {scheduleRow(
               "1st submission",
-              canCommit ? <AutoSubmitDate action={setFirstSubmission} hidden={{ id: t.id }} name="firstSubmittedDate" value={t.firstSubmittedDate ? dateDay(t.firstSubmittedDate) : ""} label="1st submission date" /> : formatDate(t.firstSubmittedDate),
-              canCommit ? <TimeSelect action={setFirstSubmission} id={t.id} name="firstSubmittedTime" value={t.firstSubmittedTime} label="1st submission time" /> : formatTimeSlot(t.firstSubmittedTime),
+              canCommit ? (
+                <AutoSubmitDate
+                  action={setFirstSubmission}
+                  hidden={{ id: t.id }}
+                  name="firstSubmittedDate"
+                  value={
+                    t.firstSubmittedDate ? dateDay(t.firstSubmittedDate) : ""
+                  }
+                  label="1st submission date"
+                />
+              ) : (
+                formatDate(t.firstSubmittedDate)
+              ),
+              canCommit ? (
+                <TimeSelect
+                  action={setFirstSubmission}
+                  id={t.id}
+                  name="firstSubmittedTime"
+                  value={t.firstSubmittedTime}
+                  label="1st submission time"
+                />
+              ) : (
+                formatTimeSlot(t.firstSubmittedTime)
+              ),
             )}
           </div>
         </PanelSection>
 
         <PanelSection>
           {canEditNotes ? (
-            <NotesForm key={t.notes ?? ""} action={updateNotes.bind(null, t.id)} notes={t.notes} />
+            <NotesForm
+              key={t.notes ?? ""}
+              action={updateNotes.bind(null, t.id)}
+              notes={t.notes}
+            />
           ) : (
-            <dl>{fact("Notes / Remarks", t.notes ? <span className="whitespace-pre-line">{t.notes}</span> : "—")}</dl>
+            <dl>
+              {fact(
+                "Notes / Remarks",
+                t.notes ? (
+                  <span className="whitespace-pre-line">{t.notes}</span>
+                ) : (
+                  "—"
+                ),
+              )}
+            </dl>
           )}
         </PanelSection>
 
@@ -705,7 +1506,10 @@ async function TaskPanel({
             {fact("Started", formatDayIn(t.startDate, TIME_ZONE))}
             {fact("Completed", formatDayIn(t.completedDate, TIME_ZONE))}
             {fact("Reviews · reopens", `${t.reviewCount} · ${t.reopenCount}`)}
-            {fact("Client report", t.hideFromClientReport ? "Hidden" : "Included")}
+            {fact(
+              "Client report",
+              t.hideFromClientReport ? "Hidden" : "Included",
+            )}
           </dl>
         </PanelSection>
 
