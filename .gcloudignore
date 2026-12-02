@@ -1,0 +1,17 @@
+# Files `gcloud builds submit` must not upload (same as .dockerignore, plus local tooling).
+.gcloudignore
+.env
+.env.*
+.git
+.gitignore
+node_modules
+.next
+.next-test
+.pgdata
+coverage
+tsconfig.tsbuildinfo
+docs
+*.zip
+*.pdf
+*.mp4
+scripts/dev

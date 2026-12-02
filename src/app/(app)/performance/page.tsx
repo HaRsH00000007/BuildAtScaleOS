@@ -134,8 +134,10 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
             <details className="mt-5 border-t border-line-soft pt-4">
               <summary className="cursor-pointer text-[13px] font-medium text-ink">How the score is calculated</summary>
               <p className="mt-2 text-[13px] leading-relaxed text-muted">
-                35 × completion rate + 35 × on-time rate + 15 × first-pass rate + speed (1 to 8 pts: 10 minus average hours ÷ 15) + workload (7 pts up to 5 active tasks, minus 1.2 per extra). Tiers: 85+ Tier 1, 70+ Tier 2, 50+
-                Tier 3. A month counts the tasks due in it; on time means handed in by the due date and time.
+                32 × completion rate + 33 × on-time rate + 15 × first-pass rate + speed (1 to 8 pts: 10 minus average working hours ÷ 15) + workload (7 pts up to 5 active tasks, minus 1.2 per extra) + review
+                responsiveness (5 pts × share of reviews answered within 8 working hours). Tiers: 85+ Tier 1, 70+ Tier 2, 50+ Tier 3. A month counts the tasks due in it; on time means handed in by the due date and
+                time, so a due date that passes while your work is under review never counts against you. Times count only working hours (10 AM to 6 PM, Monday to Saturday, minus holidays and approved
+                leave).
               </p>
             </details>
           </section>

@@ -1,7 +1,12 @@
 "use client";
 
+import { useState } from "react";
 import { ActionForm, Field, SubmitButton } from "@/components/forms";
 import type { ActionState } from "@/lib/actions";
+import { NEW_OPTION } from "@/lib/list-names";
+
+// Role and Department end with "+ Add a new …" (review feedback): pick it and type the name. A name that already exists
+// (whatever its case) picks the existing entry, so nothing is added twice, and once saved it is a normal option above.
 
 type Option = { id: string; name: string };
 type PersonValues = {
@@ -32,6 +37,8 @@ export function PersonForm({
   person?: PersonValues;
   defaultRoleId?: string;
 }) {
+  const [roleId, setRoleId] = useState(person?.roleId ?? defaultRoleId ?? roles[0]?.id ?? "");
+  const [departmentId, setDepartmentId] = useState(person?.departmentId ?? "");
   return (
     <ActionForm action={action} className="max-w-2xl space-y-4">
       {(state) => {
@@ -61,23 +68,38 @@ export function PersonForm({
                 <input id="joinDate" name="joinDate" type="date" defaultValue={person?.joinDate} className="input" />
               </Field>
               <Field label="Role" name="roleId" error={err.roleId} required>
-                <select id="roleId" name="roleId" defaultValue={person?.roleId ?? defaultRoleId} className="input">
+                <select id="roleId" name="roleId" value={roleId} onChange={(e) => setRoleId(e.target.value)} className="input">
                   {roles.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.name}
                     </option>
                   ))}
+                  <option value={NEW_OPTION}>+ Add a new role…</option>
                 </select>
+                {roleId === NEW_OPTION && (
+                  <>
+                    <input name="newRole" aria-label="New role name" placeholder="e.g. Video Editor" maxLength={60} className="input mt-2" required autoFocus />
+                    {err.newRole?.[0] && <p className="mt-1 text-xs text-bad">{err.newRole[0]}</p>}
+                    <p className="mt-1 text-xs text-muted">Starts with the Employee access. An admin can widen it in Settings › Roles and permissions.</p>
+                  </>
+                )}
               </Field>
               <Field label="Department" name="departmentId" error={err.departmentId}>
-                <select id="departmentId" name="departmentId" defaultValue={person?.departmentId ?? ""} className="input">
+                <select id="departmentId" name="departmentId" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} className="input">
                   <option value="">—</option>
                   {departments.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.name}
                     </option>
                   ))}
+                  <option value={NEW_OPTION}>+ Add a new department…</option>
                 </select>
+                {departmentId === NEW_OPTION && (
+                  <>
+                    <input name="newDepartment" aria-label="New department name" placeholder="e.g. Entertainment" maxLength={80} className="input mt-2" required autoFocus />
+                    {err.newDepartment?.[0] && <p className="mt-1 text-xs text-bad">{err.newDepartment[0]}</p>}
+                  </>
+                )}
               </Field>
               <Field label="Reporting manager" name="managerId" error={err.managerId}>
                 <select id="managerId" name="managerId" defaultValue={person?.managerId ?? ""} className="input">

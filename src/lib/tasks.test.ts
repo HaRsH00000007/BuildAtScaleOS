@@ -13,12 +13,13 @@ describe("task workflow (matches demo board buttons)", () => {
   });
 
   it("assigner buttons per column", () => {
-    expect(allowedCommands("PIPELINE", assigner)).toEqual(["complete", "edit", "delete", "reassign"]);
-    expect(allowedCommands("IN_PROGRESS", assigner)).toEqual(["complete", "edit", "delete"]);
+    // With no reviewer picked, whoever assigned the task reviews it, so they can also mark it done.
+    expect(allowedCommands("PIPELINE", assigner)).toEqual(["complete", "done", "edit", "delete", "reassign"]);
+    expect(allowedCommands("IN_PROGRESS", assigner)).toEqual(["complete", "done", "edit", "delete"]);
     expect(allowedCommands("PENDING_APPROVAL", assigner)).toEqual(["approve", "reject", "client_review"]);
     expect(allowedCommands("CLIENT_REVIEW", assigner)).toEqual(["approve", "reject"]);
     expect(allowedCommands("COMPLETED", assigner)).toEqual(["revert"]);
-    expect(allowedCommands("ON_HOLD", assigner)).toEqual(["edit", "delete"]);
+    expect(allowedCommands("ON_HOLD", assigner)).toEqual(["done", "edit", "delete"]);
     expect(allowedCommands("DECLINED", assigner)).toEqual(["reassign"]);
   });
 
@@ -40,6 +41,19 @@ describe("task workflow (matches demo board buttons)", () => {
     expect(allowedActions("PENDING_APPROVAL", assignee)).toEqual([]);
   });
 
+  it("lets only the reviewer mark a task as done (review feedback)", () => {
+    const reviewer = { isAssignee: false, isAssigner: false, isReviewer: true, hasReviewer: true };
+    const assignerWithReviewer = { isAssignee: false, isAssigner: true, hasReviewer: true };
+    expect(applyAction("IN_PROGRESS", "done", reviewer)).toEqual({ status: "COMPLETED" });
+    expect(applyAction("PIPELINE", "done", reviewer)).toEqual({ status: "COMPLETED" });
+    expect(applyAction("IN_PROGRESS", "done", assignerWithReviewer)).toHaveProperty("error");
+    expect(applyAction("IN_PROGRESS", "done", { ...assignee, hasReviewer: true })).toHaveProperty("error");
+    expect(applyAction("IN_PROGRESS", "done", assignee)).toHaveProperty("error");
+    // Under review it is closed with Approve, and a finished task cannot be "done" again.
+    expect(allowedActions("PENDING_APPROVAL", reviewer)).not.toContain("done");
+    expect(applyAction("COMPLETED", "done", reviewer)).toHaveProperty("error");
+  });
+
   it("measures timer stints in hours, capped at 24", () => {
     const t0 = new Date("2026-10-19T10:00:00Z");
     expect(elapsedHours(t0, new Date("2026-10-19T11:30:00Z"))).toBe(1.5);
@@ -49,11 +63,8 @@ describe("task workflow (matches demo board buttons)", () => {
 });
 
 describe("completion rules", () => {
-  const rules = { approvalRequired: true, autoApprove: true, autoApproveMaxHours: 2 };
-  it("auto-approves tasks with 2 h or less logged and waits for approval otherwise", () => {
-    expect(completionStatus(2, rules)).toBe("COMPLETED");
-    expect(completionStatus(2.01, rules)).toBe("PENDING_APPROVAL");
-    expect(completionStatus(0.5, { ...rules, autoApprove: false })).toBe("PENDING_APPROVAL");
-    expect(completionStatus(10, { ...rules, approvalRequired: false })).toBe("COMPLETED");
+  it("always waits for the reviewer when approval is on (no auto-approval), and completes at once when it is off", () => {
+    expect(completionStatus({ approvalRequired: true })).toBe("PENDING_APPROVAL");
+    expect(completionStatus({ approvalRequired: false })).toBe("COMPLETED");
   });
 });

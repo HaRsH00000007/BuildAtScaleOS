@@ -33,7 +33,7 @@ import { MonthFilter } from "./month-filter";
 // live from the Task Pipeline and uses its rules: the month filter keeps tasks due in that month (pipeline Month rule)
 // and projects running in it (Portfolio rule), and drives the KPIs, the health tracker and the radar alike.
 
-const STATUS_TONE: Record<ProjectStatus, "blue" | "amber" | "green" | "slate"> = { ACTIVE: "blue", ON_HOLD: "amber", COMPLETED: "green", CANCELLED: "slate" };
+const STATUS_TONE: Record<ProjectStatus, "blue" | "amber" | "green" | "slate"> = { ACTIVE: "blue", ON_HOLD: "amber", COMPLETED: "green", CANCELLED: "slate", ARCHIVED: "slate" };
 const HEALTH_BAR: Record<HealthTone, string> = { green: "bg-emerald-500", amber: "bg-amber-400", red: "bg-rose-500", slate: "bg-slate-300" };
 const HEALTH_DOT: Record<HealthTone, string> = { green: "bg-emerald-500", amber: "bg-amber-400", red: "bg-rose-500", slate: "bg-slate-400" };
 const LEVEL_STYLE: Record<RadarLevel, { label: string; rail: string; badge: "red" | "amber" | "slate" }> = {

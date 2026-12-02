@@ -26,7 +26,8 @@ export function projectWhere(
   if (filters.billability === "billable") and.push({ isBillable: true });
   if (filters.billability === "non-billable") and.push({ isBillable: false });
   if (filters.clientId) and.push({ clientId: filters.clientId });
-  if (filters.status) and.push({ status: filters.status });
+  // Archived projects stay out of lists unless asked for by status.
+  and.push(filters.status ? { status: filters.status } : { status: { not: "ARCHIVED" } });
   return { AND: and };
 }
 

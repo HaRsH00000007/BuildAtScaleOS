@@ -35,17 +35,14 @@ import {
   formatTimeSlot,
   formatVariance,
   isInReview,
-  netTurnaroundHours,
   sheetSla,
   TIME_SLOTS,
   PIPELINE_STATUS_LABEL,
   PIPELINE_STATUSES,
   PRIORITIES,
-  PRIORITY_LABEL,
   pipelineSummary,
   SLA_LABEL,
   taskMonth,
-  turnaroundHours,
   type DueTone,
   type Priority,
   type Sla,
@@ -72,6 +69,7 @@ import {
 import { readParams, withParams, type SearchParams } from "@/lib/url";
 import { createTask } from "../../my-tasks/actions";
 import { TaskForm } from "../../my-tasks/task-forms";
+import { getPriorityLabels } from "@/lib/priority-labels";
 import {
   addComment,
   blockTask,
@@ -81,6 +79,7 @@ import {
   setDeadlineTime,
   setFirstSubmission,
   setPreviewLink,
+  setAssignee,
   setPriority,
   setReviewer,
   setTaskDates,
@@ -158,7 +157,10 @@ const ACTION_LABEL: Record<TaskAction, string> = {
   reject: "Request changes",
   revert: "Reopen",
   client_review: "Send to client review",
+  done: "Mark as done",
 };
+/** Where the panel offers the Assignee dropdown (same rule as setAssignee). */
+const REASSIGNABLE_IN_PANEL: TaskStatus[] = ["PIPELINE", "IN_PROGRESS", "ON_HOLD", "REJECTED", "DECLINED"];
 const selectClass =
   "h-9 rounded-[10px] border border-line bg-field px-2.5 text-[13px] text-ink outline-none hover:border-ink focus:border-ink";
 const th =
@@ -331,6 +333,7 @@ export default async function TasksPage({
   const user = await requirePermission("ops.view");
   const params = await readParams(searchParams);
   const f = readPipelineFilters(params);
+  const priorityLabel = await getPriorityLabels();
   const href = (o: Record<string, string | undefined>) =>
     withParams("/ops/pipeline", params, o);
   const now = new Date();
@@ -569,7 +572,7 @@ export default async function TasksPage({
                 <option value="">Any priority</option>
                 {PRIORITIES.map((p) => (
                   <option key={p} value={p}>
-                    {PRIORITY_LABEL[p]}
+                    {priorityLabel[p]}
                   </option>
                 ))}
               </select>
@@ -862,7 +865,7 @@ export default async function TasksPage({
                               label={`Priority of ${t.code}`}
                               options={PRIORITIES.map((p) => ({
                                 value: p,
-                                label: PRIORITY_LABEL[p],
+                                label: priorityLabel[p],
                               }))}
                               tones={PRIORITY_PILL}
                             />
@@ -870,7 +873,7 @@ export default async function TasksPage({
                             <span
                               className={cx(pill, PRIORITY_PILL[t.priority])}
                             >
-                              {PRIORITY_LABEL[t.priority]}
+                              {priorityLabel[t.priority]}
                             </span>
                           )}
                         </td>
@@ -1031,6 +1034,7 @@ async function TaskPanel({
   people: { id: string; name: string }[];
   blockerTypes: { id: string; name: string }[];
 }) {
+  const priorityLabel = await getPriorityLabels();
   // ?task= takes the task code (TSK-052, the shareable link) or, for older links, the id.
   const t = await db.task.findFirst({
     where: { OR: [{ code: taskKey }, { id: taskKey }] },
@@ -1150,17 +1154,35 @@ async function TaskPanel({
                 label="Priority"
                 options={PRIORITIES.map((p) => ({
                   value: p,
-                  label: PRIORITY_LABEL[p],
+                  label: priorityLabel[p],
                 }))}
                 tones={PRIORITY_PILL}
               />
             ) : (
               <span className={cx(pill, PRIORITY_PILL[t.priority])}>
-                {PRIORITY_LABEL[t.priority]}
+                {priorityLabel[t.priority]}
               </span>
             ),
           )}
-          {fact("Assignee", t.assignee.name)}
+          {fact(
+            "Assignee",
+            r.isAssigner && REASSIGNABLE_IN_PANEL.includes(t.status) ? (
+              <AutoSubmitSelect
+                action={setAssignee}
+                hidden={{ id: t.id }}
+                name="assigneeId"
+                value={t.assigneeId}
+                label="Assignee"
+                className="w-full"
+                options={[
+                  ...(people.some((p) => p.id === t.assigneeId) ? [] : [{ value: t.assigneeId, label: t.assignee.name }]),
+                  ...people.filter((p) => p.id !== t.reviewerId || p.id === t.assigneeId).map((p) => ({ value: p.id, label: p.name })),
+                ]}
+              />
+            ) : (
+              t.assignee.name
+            ),
+          )}
           {fact(
             "Reviewer",
             r.isAssigner ? (
@@ -1338,11 +1360,11 @@ async function TaskPanel({
           <DeliveryTrio kpis={detail.kpis} />
           <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
             <Stat
-              label="Net turnaround"
-              value={formatHoursDecimal(netTurnaroundHours(t, TIME_ZONE))}
+              label="Net turnaround (working h)"
+              value={formatHoursDecimal(detail.kpis.netTurnaround)}
             />
             <Stat
-              label="Review wait"
+              label="Review wait (working h)"
               value={formatHoursDecimal(detail.kpis.reviewWait)}
             />
             <Stat
@@ -1364,8 +1386,8 @@ async function TaskPanel({
               }
             />
             <Stat
-              label="Completion time"
-              value={formatDuration(turnaroundHours(t))}
+              label="Completion time (working h)"
+              value={formatDuration(detail.kpis.completion)}
             />
             <Stat label="Time logged" value={formatHours(logged)} />
           </div>

@@ -181,23 +181,27 @@ export function netTurnaroundHours(t: SheetTask, timeZone: string): number | nul
   return sub ? hoursBetween(t.assignedDate, sub) : null;
 }
 
-/** Review Wait Time (Hrs): every stretch the task spent Under Review or Client Review, added up (the open one runs to now). */
-export function totalReviewWaitHours(events: { createdAt: Date; fromStatus: TaskStatus | null; toStatus: TaskStatus | null }[], now: Date): number | null {
+/** How long a stretch in a status counts: wall-clock hours by default, or working hours on the right person's clock
+ * (work-clock.ts taskSpan). */
+export type Span = (status: TaskStatus, a: Date, b: Date) => number;
+const wallSpan: Span = (_s, a, b) => hoursBetween(a, b);
+
+/**
+ * Review Wait Time (Hrs): every stretch the task spent Under Review or Client Review, added up (the open one runs to
+ * now). With a working-hours span, client time counts for nobody, so only the reviewer's hours add up.
+ */
+export function totalReviewWaitHours(events: { createdAt: Date; fromStatus: TaskStatus | null; toStatus: TaskStatus | null }[], now: Date, span: Span = wallSpan): number | null {
   let total = 0;
+  let stage: TaskStatus | null = null;
   let since: Date | null = null;
   let reviewed = false;
-  for (const e of [...events].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())) {
-    // Under Review → Client Review is one continuous wait.
-    if (since && isInReview(e.fromStatus) && !isInReview(e.toStatus)) {
-      total += hoursBetween(since, e.createdAt);
-      since = null;
-    }
-    if (!since && isInReview(e.toStatus)) {
-      since = e.createdAt;
-      reviewed = true;
-    }
+  for (const e of [...events].filter((x) => x.toStatus).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())) {
+    if (since && stage) total += span(stage, since, e.createdAt);
+    stage = isInReview(e.toStatus) ? e.toStatus : null;
+    since = stage ? e.createdAt : null;
+    if (stage) reviewed = true;
   }
-  if (since) total += hoursBetween(since, now);
+  if (since && stage) total += span(stage, since, now);
   return reviewed ? total : null;
 }
 
@@ -288,7 +292,7 @@ export function workflowEffects(action: string, before: WorkflowState, after: Ta
   } = {};
   if (after === "IN_PROGRESS" && !before.startDate) data.startDate = now;
   if (after === "PENDING_APPROVAL") data.underReviewAt = now;
-  if (action === "complete" && timeZone && !before.firstSubmittedDate) {
+  if ((action === "complete" || action === "done") && timeZone && !before.firstSubmittedDate) {
     const slot = slotIn(now, timeZone);
     data.firstSubmittedDate = slot.date;
     data.firstSubmittedTime = slot.time;
@@ -338,17 +342,18 @@ export function stageDurations(
   t: { assignedDate: Date; status: TaskStatus },
   events: { createdAt: Date; fromStatus: TaskStatus | null; toStatus: TaskStatus | null }[],
   now: Date,
+  span: Span = wallSpan,
 ): StageTime[] {
   const moves = events.filter((e) => e.toStatus).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   const totals = new Map<TaskStatus, number>();
   let stage: TaskStatus = moves[0]?.fromStatus ?? t.status;
   let since = t.assignedDate;
   for (const e of moves) {
-    totals.set(stage, (totals.get(stage) ?? 0) + hoursBetween(since, e.createdAt));
+    totals.set(stage, (totals.get(stage) ?? 0) + span(stage, since, e.createdAt));
     stage = e.toStatus!;
     since = e.createdAt;
   }
-  if (t.status !== "COMPLETED" && t.status !== "DECLINED") totals.set(stage, (totals.get(stage) ?? 0) + hoursBetween(since, now));
+  if (t.status !== "COMPLETED" && t.status !== "DECLINED") totals.set(stage, (totals.get(stage) ?? 0) + span(stage, since, now));
   return PIPELINE_STATUSES.filter((s) => totals.has(s)).map((s) => ({ status: s, hours: totals.get(s)! }));
 }
 

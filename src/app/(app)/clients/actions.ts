@@ -128,6 +128,9 @@ export async function createQuickProject(_: ActionState, formData: FormData): Pr
     if (!lead) return { error: "Please fix the highlighted fields.", fieldErrors: { leadId: ["Choose an active team member"] } };
     // The lead manages the project. The creator also stays a manager unless they can see every project anyway.
     const managers = new Set([lead.id, ...(can(user, "projects.view_all") ? [] : [user.id])]);
+    // Members get access to the project and its tasks (review feedback: a lead alone was not enough).
+    const memberIds = [...new Set(formData.getAll("memberIds").map(String).filter((m) => m && !managers.has(m)))];
+    const members = (await db.user.findMany({ where: { id: { in: memberIds }, status: "ACTIVE" }, select: { id: true } })).map((u) => u.id);
     const [main, ...others] = clientIds;
     const project = await db.project.create({
       data: {
@@ -138,7 +141,7 @@ export async function createQuickProject(_: ActionState, formData: FormData): Pr
         status: parsed.data.status,
         description: parsed.data.description ?? null,
         otherClients: { create: others.map((clientId) => ({ clientId })) },
-        members: { create: [...managers].map((userId) => ({ userId, role: "MANAGER" as const })) },
+        members: { create: [...[...managers].map((userId) => ({ userId, role: "MANAGER" as const })), ...members.map((userId) => ({ userId, role: "MEMBER" as const }))] },
       },
     });
     created = project.id;

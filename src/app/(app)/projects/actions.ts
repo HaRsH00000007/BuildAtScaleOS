@@ -8,7 +8,7 @@ import { db } from "@/lib/db";
 import { pipelineOnly } from "@/lib/deploy";
 import { formObject, fromZod, toActionError, type ActionState } from "@/lib/actions";
 import { parseAmount } from "@/lib/finance";
-import { canManageProject } from "@/lib/projects";
+import { canManageProject, canSeeProjectFinance } from "@/lib/projects";
 
 // Project type, value, other income and expenses came back from the platform for the Harmony-style workspace
 // (2026-10-29). Contract approval, allocations, invoices and cost rates are still not part of BuildAtScaleOS.
@@ -32,7 +32,8 @@ const projectSchema = z
     clientId: z.string({ required_error: "Choose a client" }).min(1, "Choose a client"),
     startDate: z.coerce.date({ errorMap: () => ({ message: "Enter a start date" }) }),
     endDate: z.coerce.date().optional(),
-    status: z.enum(["ACTIVE", "ON_HOLD", "COMPLETED", "CANCELLED"]).default("ACTIVE"),
+    status: z.enum(["ACTIVE", "ON_HOLD", "COMPLETED", "CANCELLED", "ARCHIVED"]).default("ACTIVE"),
+    leadId: z.string({ required_error: "Choose the lead" }).min(1, "Choose the lead"),
     description: z.string().max(2000).optional(),
     billingType,
     isBillable: flag,
@@ -119,16 +120,33 @@ export async function updateProject(id: string, _: ActionState, formData: FormDa
     // Other clients the project is shared with; the main client is never listed twice.
     const others = [...new Set(formData.getAll("otherClientIds").map(String))].filter((c) => c && c !== parsed.data.clientId);
     if ((await db.client.count({ where: { id: { in: others } } })) !== others.length) return { error: "Please fix the highlighted fields.", fieldErrors: { otherClientIds: ["One of the clients no longer exists"] } };
-    await db.project.update({
-      where: { id },
-      data: {
-        ...parsed.data,
-        code: parsed.data.code ?? null,
-        endDate: parsed.data.endDate ?? null,
-        description: parsed.data.description ?? null,
-        otherClients: { deleteMany: {}, create: others.map((clientId) => ({ clientId })) },
-      },
-    });
+    const { leadId, ...fields } = parsed.data;
+    const picked = [...new Set([leadId, ...formData.getAll("memberIds").map(String).filter(Boolean)])];
+    const active = new Set((await db.user.findMany({ where: { id: { in: picked }, status: "ACTIVE" }, select: { id: true } })).map((u) => u.id));
+    if (!active.has(leadId)) return { error: "Please fix the highlighted fields.", fieldErrors: { leadId: ["Choose an active team member"] } };
+    const current = await db.projectMember.findMany({ where: { projectId: id }, orderBy: [{ role: "desc" }, { user: { name: "asc" } }], select: { userId: true, role: true } });
+    const oldLead = current.find((m) => m.role === "MANAGER")?.userId;
+    // The new lead manages the project and the old lead stays on as a member; other managers keep managing. Everyone
+    // picked is on the project; the rest leave it.
+    const managers = new Set([leadId, ...current.filter((m) => m.role === "MANAGER" && m.userId !== oldLead).map((m) => m.userId)]);
+    const keep = [...new Set([...picked.filter((m) => active.has(m)), ...managers])];
+    await db.$transaction([
+      db.project.update({
+        where: { id },
+        data: {
+          ...fields,
+          code: fields.code ?? null,
+          endDate: fields.endDate ?? null,
+          description: fields.description ?? null,
+          otherClients: { deleteMany: {}, create: others.map((clientId) => ({ clientId })) },
+        },
+      }),
+      db.projectMember.deleteMany({ where: { projectId: id, userId: { notIn: keep } } }),
+      ...keep.map((userId) => {
+        const role = managers.has(userId) ? ("MANAGER" as const) : ("MEMBER" as const);
+        return db.projectMember.upsert({ where: { projectId_userId: { projectId: id, userId } }, create: { projectId: id, userId, role }, update: { role } });
+      }),
+    ]);
   } catch (err) {
     return toActionError(err);
   }
@@ -136,13 +154,24 @@ export async function updateProject(id: string, _: ActionState, formData: FormDa
   redirect(`/projects/${id}`);
 }
 
-export async function deleteProject(formData: FormData) {
+/** Projects are never deleted (review feedback): archiving closes the project and puts it away with its tasks, time and
+ * money, out of the project lists and the task form. Restore brings it back as In progress. */
+export async function archiveProject(formData: FormData) {
   const id = String(formData.get("id"));
   const user = await getCurrentUser();
-  if (!user || !(await canManageProject(user, id))) throw new AuthorizationError("You cannot delete this project");
-  await db.project.delete({ where: { id } });
+  if (!user || !(await canManageProject(user, id))) throw new AuthorizationError("You cannot archive this project");
+  await db.project.update({ where: { id }, data: { status: "ARCHIVED" } });
   revalidateProjects();
-  redirect("/projects");
+  revalidatePath("/clients");
+}
+
+export async function restoreProject(formData: FormData) {
+  const id = String(formData.get("id"));
+  const user = await getCurrentUser();
+  if (!user || !(await canManageProject(user, id))) throw new AuthorizationError("You cannot restore this project");
+  await db.project.update({ where: { id }, data: { status: "ACTIVE" } });
+  revalidateProjects();
+  revalidatePath("/clients");
 }
 
 // ---------- Add Client (from the wizard) ----------
@@ -223,6 +252,86 @@ export async function addFinanceEntry(projectId: string, _: ActionState, formDat
   }
   revalidateProjects();
   return {};
+}
+
+/** Expenses tab: correct an entry (type, date, description, amount). Same rights as adding one. */
+export async function updateFinanceEntry(entryId: string, _: ActionState, formData: FormData): Promise<ActionState> {
+  let projectId: string;
+  try {
+    const entry = await db.projectFinanceEntry.findUniqueOrThrow({ where: { id: entryId } });
+    projectId = entry.projectId;
+    const user = await getCurrentUser();
+    if (!user || !(await canManageProject(user, entry.projectId))) throw new AuthorizationError("Only project managers can change income and expenses");
+    const parsed = financeSchema.safeParse(formObject(formData));
+    if (!parsed.success) return fromZod(parsed.error);
+    await db.projectFinanceEntry.update({ where: { id: entryId }, data: parsed.data });
+  } catch (err) {
+    return toActionError(err);
+  }
+  revalidateProjects();
+  const month = String(formData.get("month") ?? "");
+  redirect(`/projects/${projectId}?tab=expenses${/^\d{4}-\d{2}$/.test(month) ? `&month=${month}` : ""}`);
+}
+
+/** Expenses tab: the project value (monthly fee for retainers). */
+export async function setProjectValue(projectId: string, _: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const user = await getCurrentUser();
+    if (!user || !(await canManageProject(user, projectId))) throw new AuthorizationError("Only project managers can change the project value");
+    const value = parseAmount(String(formData.get("value") ?? ""));
+    if (Number.isNaN(value) || value < 0) return { error: "Please fix the highlighted fields.", fieldErrors: { value: ["Enter the value in rupees, e.g. 80000"] } };
+    await db.project.update({ where: { id: projectId }, data: { value } });
+  } catch (err) {
+    return toActionError(err);
+  }
+  revalidateProjects();
+  return {};
+}
+
+// ---------- Invoices tab (review feedback: a place to keep the invoices sent to the client) ----------
+
+const INVOICE_MAX_BYTES = 8 * 1024 * 1024;
+const INVOICE_TYPES: Record<string, string> = {
+  pdf: "application/pdf",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+};
+
+export type UploadState = ActionState & { savedAt?: number };
+
+/** Upload an invoice to the project. Whoever can see the project's money (its managers, operations) can add one. */
+export async function uploadInvoice(projectId: string, _: UploadState, formData: FormData): Promise<UploadState> {
+  try {
+    const user = await getCurrentUser();
+    if (!user || !(await canSeeProjectFinance(user, projectId))) throw new AuthorizationError("Only the project's managers and the finance team can upload invoices");
+    const file = formData.get("file");
+    if (!(file instanceof File) || file.size === 0) return { error: "Choose a file to upload." };
+    if (file.size > INVOICE_MAX_BYTES) return { error: "That file is over 8 MB. Upload a smaller copy (a PDF export is usually small)." };
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    const mimeType = INVOICE_TYPES[ext];
+    if (!mimeType) return { error: "Upload a PDF, image, Word or Excel file." };
+    const name = file.name.replace(/[\\/\r\n"]/g, "_").slice(0, 200);
+    const note = String(formData.get("note") ?? "").trim().slice(0, 300) || null;
+    await db.projectFile.create({ data: { projectId, kind: "INVOICE", name, mimeType, size: file.size, data: Buffer.from(await file.arrayBuffer()), note, uploadedById: user.id } });
+  } catch (err) {
+    return toActionError(err);
+  }
+  revalidatePath(`/projects/${projectId}`);
+  return { savedAt: Date.now() };
+}
+
+export async function deleteProjectFile(formData: FormData) {
+  const file = await db.projectFile.findUniqueOrThrow({ where: { id: String(formData.get("id")) }, select: { id: true, projectId: true } });
+  const user = await getCurrentUser();
+  if (!user || !(await canSeeProjectFinance(user, file.projectId))) throw new AuthorizationError("Only the project's managers and the finance team can remove invoices");
+  await db.projectFile.delete({ where: { id: file.id } });
+  revalidatePath(`/projects/${file.projectId}`);
 }
 
 export async function deleteFinanceEntry(formData: FormData) {

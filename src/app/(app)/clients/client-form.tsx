@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useFormStatus } from "react-dom";
+import { PeoplePicker } from "@/components/people-picker";
 import { ActionForm, Field } from "@/components/forms";
 import { buttonClass, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
@@ -175,6 +176,7 @@ function ProjectFields({ action, people, clients, defaultClientId, currentUserId
   const [picked, setPicked] = useState<string[]>(defaultClientId && clients.some((c) => c.id === defaultClientId) ? [defaultClientId] : []);
   const name = (id: string) => clients.find((c) => c.id === id)?.name ?? "";
   const today = new Date().toISOString().slice(0, 10);
+  const [leadId, setLeadId] = useState(currentUserId);
   return (
     <ActionForm action={action}>
       {(state) => {
@@ -227,7 +229,7 @@ function ProjectFields({ action, people, clients, defaultClientId, currentUserId
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
               <Field label="Lead" name="leadId" error={err.leadId} required>
-                <select id="leadId" name="leadId" defaultValue={currentUserId} className="input">
+                <select id="leadId" name="leadId" value={leadId} onChange={(e) => setLeadId(e.target.value)} className="input">
                   {people.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
@@ -242,6 +244,10 @@ function ProjectFields({ action, people, clients, defaultClientId, currentUserId
                 <input id="endDate" name="endDate" type="date" className="input" />
               </Field>
             </div>
+            <div>
+              <span className="label">Members (they can open the project and its tasks)</span>
+              <PeoplePicker name="memberIds" people={people} exclude={[leadId]} label="Add a member" placeholder="+ Add a member" />
+            </div>
             <Field label="Status" name="status" error={err.status}>
               <select id="status" name="status" defaultValue="ACTIVE" className="input">
                 <option value="ACTIVE">Active</option>
@@ -255,7 +261,7 @@ function ProjectFields({ action, people, clients, defaultClientId, currentUserId
             <Footer
               closeHref={closeHref}
               label="Create project"
-              note="Project value, billing and the team are set on the project page afterwards."
+              note="Project value and billing are set on the project page afterwards."
               extra={
                 <Link href="/projects/new" className="text-[13px] text-muted underline underline-offset-2">
                   Full form (value, billing, team)

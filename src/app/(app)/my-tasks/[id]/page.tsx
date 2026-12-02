@@ -7,7 +7,8 @@ import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formatDate, formatHours } from "@/lib/format";
 import { TASK_STATUS_LABEL } from "@/lib/labels";
-import { dueText, formatTimeSlot, PRIORITY_LABEL } from "@/lib/ops-metrics";
+import { dueText, formatTimeSlot } from "@/lib/ops-metrics";
+import { getPriorityLabels } from "@/lib/priority-labels";
 import { TIME_ZONE } from "@/lib/org";
 import { canViewProject } from "@/lib/projects";
 import { loadTaskDetail } from "@/lib/task-detail";
@@ -169,7 +170,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
           <dl className="space-y-2.5 text-sm">
             <Row label="Status" value={<Badge tone={task.status === "COMPLETED" ? "green" : task.status === "ON_HOLD" ? "red" : "slate"}>{TASK_STATUS_LABEL[task.status]}</Badge>} />
             <Row label="Due" value={<span className="font-medium">{due.label}</span>} />
-            <Row label="Priority" value={PRIORITY_LABEL[task.priority]} />
+            <Row label="Priority" value={(await getPriorityLabels())[task.priority]} />
             <Row label="Project" value={<Link className="underline underline-offset-2" href={`/projects/${task.project.id}`}>{task.project.name}</Link>} />
             <Row label="Assignee" value={task.assignee.name} />
             <Row label="Reviewer" value={task.reviewer?.name ?? "—"} />

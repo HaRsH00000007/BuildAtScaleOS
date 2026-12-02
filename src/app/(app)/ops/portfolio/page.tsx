@@ -14,7 +14,7 @@ import { setProjectStatus } from "./actions";
 // Ops Tracker › Portfolio: the client's "Project Portfolio" sheet. Managers only (plan v2). Task counts are live from
 // the Task Pipeline; the month filter counts the tasks of that month, using the pipeline's Month rule.
 
-const STATUS_TONE: Record<ProjectStatus, "blue" | "amber" | "green" | "slate"> = { ACTIVE: "blue", ON_HOLD: "amber", COMPLETED: "green", CANCELLED: "slate" };
+const STATUS_TONE: Record<ProjectStatus, "blue" | "amber" | "green" | "slate"> = { ACTIVE: "blue", ON_HOLD: "amber", COMPLETED: "green", CANCELLED: "slate", ARCHIVED: "slate" };
 const selectClass = "rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm";
 const th = "px-3 py-2 font-medium";
 const td = "px-3 py-2.5";

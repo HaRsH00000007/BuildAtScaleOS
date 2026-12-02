@@ -8,9 +8,9 @@
 // a task in Client Review is then approved or sent back the same way.
 
 export type TaskStatus = "PIPELINE" | "IN_PROGRESS" | "PENDING_APPROVAL" | "COMPLETED" | "ON_HOLD" | "REJECTED" | "DECLINED" | "CLIENT_REVIEW";
-export type TaskAction = "start" | "deny" | "hold" | "complete" | "approve" | "reject" | "revert" | "resume" | "client_review";
+export type TaskAction = "start" | "deny" | "hold" | "complete" | "approve" | "reject" | "revert" | "resume" | "client_review" | "done";
 export type TaskCommand = TaskAction | "edit" | "delete" | "reassign";
-type Actor = "assignee" | "assigner" | "either" | "reviewer";
+type Actor = "assignee" | "assigner" | "either" | "reviewer" | "final_reviewer";
 
 const TRANSITIONS: Record<TaskAction, { from: TaskStatus[]; to: TaskStatus; by: Actor; label: string }> = {
   start: { from: ["PIPELINE"], to: "IN_PROGRESS", by: "assignee", label: "Start" },
@@ -22,6 +22,9 @@ const TRANSITIONS: Record<TaskAction, { from: TaskStatus[]; to: TaskStatus; by: 
   reject: { from: ["PENDING_APPROVAL", "CLIENT_REVIEW"], to: "REJECTED", by: "reviewer", label: "Reject" },
   revert: { from: ["COMPLETED"], to: "IN_PROGRESS", by: "assigner", label: "Revert" },
   client_review: { from: ["PENDING_APPROVAL"], to: "CLIENT_REVIEW", by: "reviewer", label: "Send to client review" },
+  // Review feedback (Nov 2026): the reviewer can close a task as Done from the status dropdown without a review round.
+  // Tasks under review are closed with Approve instead.
+  done: { from: ["PIPELINE", "IN_PROGRESS", "ON_HOLD", "REJECTED"], to: "COMPLETED", by: "final_reviewer", label: "Mark as done" },
 };
 
 /** Non-status commands available to the assigner, per column (verified). */
@@ -48,10 +51,22 @@ export interface TaskActorContext {
   isAssignee: boolean;
   isAssigner: boolean; // includes project managers and users with tasks.manage
   isReviewer?: boolean; // the task's chosen reviewer
+  hasReviewer?: boolean; // the task has a chosen reviewer (otherwise whoever assigned it reviews)
 }
 
+/** Only the reviewer may mark a task done: the chosen reviewer, or whoever assigned it when nobody else reviews it. */
+const isFinalReviewer = (ctx: TaskActorContext) => (ctx.hasReviewer ? !!ctx.isReviewer : ctx.isAssigner);
+
 const permitted = (by: Actor, ctx: TaskActorContext) =>
-  by === "either" ? ctx.isAssignee || ctx.isAssigner : by === "assignee" ? ctx.isAssignee : by === "reviewer" ? ctx.isAssigner || !!ctx.isReviewer : ctx.isAssigner;
+  by === "either"
+    ? ctx.isAssignee || ctx.isAssigner
+    : by === "assignee"
+      ? ctx.isAssignee
+      : by === "reviewer"
+        ? ctx.isAssigner || !!ctx.isReviewer
+        : by === "final_reviewer"
+          ? isFinalReviewer(ctx)
+          : ctx.isAssigner;
 
 export function allowedActions(status: TaskStatus, ctx: TaskActorContext): TaskAction[] {
   return (Object.keys(TRANSITIONS) as TaskAction[]).filter((a) => TRANSITIONS[a].from.includes(status) && permitted(TRANSITIONS[a].by, ctx));
@@ -73,13 +88,23 @@ export function applyAction(status: TaskStatus, action: TaskAction, ctx: TaskAct
   const t = TRANSITIONS[action];
   if (!t) return { error: "Unknown action" };
   if (!t.from.includes(status)) return { error: `Cannot ${t.label.toLowerCase()} a task that is ${status.replace("_", " ").toLowerCase()}` };
-  if (!permitted(t.by, ctx)) return { error: t.by === "assignee" ? "Only the assignee can do this" : t.by === "reviewer" ? "Only the reviewer or whoever assigned the task can do this" : "Only the person who assigned the task can do this" };
+  if (!permitted(t.by, ctx))
+    return {
+      error:
+        t.by === "assignee"
+          ? "Only the assignee can do this"
+          : t.by === "reviewer"
+            ? "Only the reviewer or whoever assigned the task can do this"
+            : t.by === "final_reviewer"
+              ? "Only the task's reviewer can mark it as done"
+              : "Only the person who assigned the task can do this",
+    };
   return { status: t.to };
 }
 
 /** The timer runs while a task is In Progress (demo shows "Started at …" with a running clock). */
 export const TIMER_STARTS: TaskAction[] = ["start", "resume", "revert"];
-export const TIMER_STOPS: TaskAction[] = ["hold", "complete"];
+export const TIMER_STOPS: TaskAction[] = ["hold", "complete", "done"];
 
 /** Hours between two instants, rounded to the minute and capped at 24 h per stint. */
 export function elapsedHours(from: Date, to: Date): number {
@@ -91,12 +116,10 @@ export function elapsedHours(from: Date, to: Date): number {
 export const LOGGABLE: TaskStatus[] = ["IN_PROGRESS", "PENDING_APPROVAL", "CLIENT_REVIEW", "ON_HOLD", "REJECTED"];
 
 /**
- * Status after "Complete" under Other Settings › Tasks (verified wording): without "Need Approval for Tasks" a task is
- * completed at once; with "Auto Approve Completed Tasks", "a task that took 2 hours or less is approved the moment it
- * is marked complete … measured on the hours logged against the task, not the clock".
+ * Status after "Complete": without "Need Approval for Tasks" a task is completed at once; otherwise it waits for its
+ * reviewer. Auto-approving short tasks was removed (review feedback, Nov 2026): it closed work nobody had reviewed and
+ * never reached the reviewer's "Waiting on me".
  */
-export function completionStatus(loggedHours: number, rules: { approvalRequired: boolean; autoApprove: boolean; autoApproveMaxHours: number }): TaskStatus {
-  if (!rules.approvalRequired) return "COMPLETED";
-  if (rules.autoApprove && loggedHours <= rules.autoApproveMaxHours) return "COMPLETED";
-  return "PENDING_APPROVAL";
+export function completionStatus(rules: { approvalRequired: boolean }): TaskStatus {
+  return rules.approvalRequired ? "PENDING_APPROVAL" : "COMPLETED";
 }

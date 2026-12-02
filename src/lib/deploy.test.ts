@@ -3,7 +3,7 @@ import { isPipelineOnlyPath } from "./deploy";
 
 describe("pipeline-only deployment", () => {
   it("serves the pipeline, its export, sign-in and the no-access page", () => {
-    for (const p of ["/home", "/performance", "/inbox", "/ops/pipeline", "/ops/pipeline/export", "/login", "/forbidden"]) expect(isPipelineOnlyPath(p)).toBe(true);
+    for (const p of ["/home", "/performance", "/inbox", "/leave", "/settings/leave", "/ops/pipeline", "/ops/pipeline/export", "/login", "/forbidden"]) expect(isPipelineOnlyPath(p)).toBe(true);
   });
   it("lets the pipeline create, open and edit a single task", () => {
     for (const p of ["/my-tasks/new", "/my-tasks/cmvm853or012", "/my-tasks/cmvm853or012/edit"]) expect(isPipelineOnlyPath(p)).toBe(true);

@@ -3,8 +3,61 @@
 import { useActionState, useEffect, useState, type ReactNode } from "react";
 import { ActionForm, Field, SubmitButton } from "@/components/forms";
 import { buttonClass, cx } from "@/components/ui";
-import { addFinanceEntry } from "./actions";
+import { addFinanceEntry, setProjectValue, updateFinanceEntry, uploadInvoice } from "./actions";
 import { createWorkstream, type WorkstreamState } from "./workspace-actions";
+
+/** Expenses tab: the project's value (₹, monthly for retainers), editable in place by its managers. */
+export function ProjectValueForm({ projectId, value, label }: { projectId: string; value: string; label: string }) {
+  const [state, action, pending] = useActionState(setProjectValue.bind(null, projectId), {});
+  return (
+    <form action={action} className="flex flex-wrap items-end gap-2">
+      <div>
+        <label htmlFor="pv-value" className="label">
+          {label}
+        </label>
+        <input id="pv-value" name="value" inputMode="decimal" defaultValue={value} className="input w-44" required />
+      </div>
+      <button type="submit" disabled={pending} className={buttonClass("secondary")}>
+        {pending ? "Saving…" : "Save value"}
+      </button>
+      {state.error && <p className="w-full text-xs text-bad">{state.fieldErrors?.value?.[0] ?? state.error}</p>}
+    </form>
+  );
+}
+
+/** Invoices tab: upload an invoice (PDF or image) with an optional note. */
+export function InvoiceUploadForm({ projectId }: { projectId: string }) {
+  const [state, action, pending] = useActionState(uploadInvoice.bind(null, projectId), {});
+  const [key, setKey] = useState(0); // clears the file box after an upload
+  const [done, setDone] = useState(0);
+  useEffect(() => {
+    if (state.savedAt) {
+      setKey((k) => k + 1);
+      setDone(state.savedAt);
+    }
+  }, [state.savedAt]);
+  return (
+    <form key={key} action={action} className="mt-4 grid items-end gap-3 border-t border-line-soft pt-4 md:grid-cols-[1fr_1fr_auto]">
+      <div>
+        <label htmlFor="inv-file" className="label">
+          Invoice file (PDF, image, Word or Excel, up to 8 MB)
+        </label>
+        <input id="inv-file" name="file" type="file" required accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx" className="block w-full text-sm text-ink file:mr-3 file:rounded-[10px] file:border-0 file:bg-ink file:px-3 file:py-2 file:text-sm file:text-on-dark" />
+      </div>
+      <div>
+        <label htmlFor="inv-note" className="label">
+          Note (optional)
+        </label>
+        <input id="inv-note" name="note" maxLength={300} placeholder="e.g. INV-0142 · October retainer" className="input" />
+      </div>
+      <button type="submit" disabled={pending} className={buttonClass("primary")}>
+        {pending ? "Uploading…" : "Upload"}
+      </button>
+      {state.error && <p className="text-sm text-bad md:col-span-3">{state.error}</p>}
+      {done > 0 && !state.error && !pending && <p className="text-sm text-good md:col-span-3">Uploaded.</p>}
+    </form>
+  );
+}
 
 /** Centered dialog with a dimmed backdrop; Escape or the backdrop closes it. */
 export function Dialog({ title, onClose, children, width = "max-w-lg" }: { title: ReactNode; onClose: () => void; children: ReactNode; width?: string }) {
@@ -132,29 +185,39 @@ export function WorkstreamIntro({ projectId, children }: { projectId: string; ch
   );
 }
 
-export function FinanceEntryForm({ projectId, defaultDate }: { projectId: string; defaultDate: string }) {
+type FinanceEntryValues = { id: string; kind: string; date: string; description: string; amount: string };
+
+/** Add an income or expense entry, or (with `entry`) edit one in place. */
+export function FinanceEntryForm({ projectId, defaultDate, entry, month, cancelHref }: { projectId: string; defaultDate: string; entry?: FinanceEntryValues; month?: string; cancelHref?: string }) {
+  const p = entry ? `fe-${entry.id}` : "fe";
   return (
-    <ActionForm action={addFinanceEntry.bind(null, projectId)} className="mt-4 border-t border-cream-200 pt-4">
+    <ActionForm action={entry ? updateFinanceEntry.bind(null, entry.id) : addFinanceEntry.bind(null, projectId)} className={entry ? "rounded-xl bg-sunken p-3" : "mt-4 border-t border-cream-200 pt-4"}>
       {(state) => (
         <div className="grid items-start gap-3 md:grid-cols-[160px_150px_1fr_140px_auto]">
-          <Field label="Type" name="fe-kind" error={state.fieldErrors?.kind}>
-            <select id="fe-kind" name="kind" className="input">
+          {month && <input type="hidden" name="month" value={month} />}
+          <Field label="Type" name={`${p}-kind`} error={state.fieldErrors?.kind}>
+            <select id={`${p}-kind`} name="kind" defaultValue={entry?.kind} className="input">
               <option value="DIRECT_EXPENSE">Direct expense</option>
               <option value="ADHOC_EXPENSE">Ad-hoc expense</option>
               <option value="OTHER_INCOME">Other income</option>
             </select>
           </Field>
-          <Field label="Date" name="fe-date" error={state.fieldErrors?.date}>
-            <input id="fe-date" name="date" type="date" defaultValue={defaultDate} className="input" required />
+          <Field label="Date" name={`${p}-date`} error={state.fieldErrors?.date}>
+            <input id={`${p}-date`} name="date" type="date" defaultValue={entry?.date ?? defaultDate} className="input" required />
           </Field>
-          <Field label="Description" name="fe-description" error={state.fieldErrors?.description}>
-            <input id="fe-description" name="description" className="input" required />
+          <Field label="Description" name={`${p}-description`} error={state.fieldErrors?.description}>
+            <input id={`${p}-description`} name="description" defaultValue={entry?.description} className="input" required />
           </Field>
-          <Field label="Amount (₹)" name="fe-amount" error={state.fieldErrors?.amount}>
-            <input id="fe-amount" name="amount" inputMode="decimal" placeholder="₹0" className="input" required />
+          <Field label="Amount (₹)" name={`${p}-amount`} error={state.fieldErrors?.amount}>
+            <input id={`${p}-amount`} name="amount" inputMode="decimal" defaultValue={entry?.amount} placeholder="₹0" className="input" required />
           </Field>
-          <div className="md:pt-5">
-            <SubmitButton>Add</SubmitButton>
+          <div className="flex gap-2 md:pt-5">
+            <SubmitButton>{entry ? "Save" : "Add"}</SubmitButton>
+            {cancelHref && (
+              <a href={cancelHref} className={buttonClass("secondary")}>
+                Cancel
+              </a>
+            )}
           </div>
         </div>
       )}
