@@ -1,9 +1,12 @@
 import "server-only";
 import type { Prisma } from "@prisma/client";
+import { cache } from "react";
 import { db } from "./db";
-import { dayIn, taskMonth } from "./ops-metrics";
+import { dayIn, stageDurations, taskMonth } from "./ops-metrics";
 import { TIME_ZONE } from "./org";
-import { ACTIVE_STATUSES, monthScore, monthsBetween, type MonthScore, type ScorePart, type ScoreTask } from "./performance";
+import { ACTIVE_STATUSES, monthScore, monthsBetween, type MonthScore, type ReviewItem, type ScorePart, type ScoreTask } from "./performance";
+import { loadWorkCalendar } from "./work-calendar";
+import { heldHours, REVIEW_RESPONSE_HOURS, reviewerOf, taskSpan, workingHours } from "./work-clock";
 
 // Loads the tasks the appraisal score reads, and locks finished months into PerformanceSnapshot rows (the handoff:
 // "Live until 30 Nov. Locks on 1 Dec ... and is saved as a snapshot"). Locking happens lazily, the first time anyone
@@ -26,9 +29,45 @@ export const SCORE_TASK_SELECT = {
 /** The org's calendar month right now (YYYY-MM). */
 export const liveMonth = (now: Date) => dayIn(now, TIME_ZONE).slice(0, 7);
 
-export async function loadScoreTasks(where: Prisma.TaskWhereInput = {}): Promise<ScoreTask[]> {
-  return db.task.findMany({ where, select: SCORE_TASK_SELECT });
+/** Score tasks, with the working hours the assignee held each approved one (the speed part). */
+export async function loadScoreTasks(where: Prisma.TaskWhereInput = {}): Promise<(ScoreTask & { id: string })[]> {
+  const [rows, cal] = await Promise.all([
+    db.task.findMany({
+      where,
+      select: {
+        ...SCORE_TASK_SELECT,
+        id: true,
+        reviewerId: true,
+        assignedById: true,
+        events: { where: { toStatus: { not: null } }, select: { createdAt: true, fromStatus: true, toStatus: true } },
+      },
+    }),
+    loadWorkCalendar(),
+  ]);
+  const now = new Date();
+  return rows.map(({ events, reviewerId, assignedById, ...t }) => ({
+    ...t,
+    assigneeHours: t.status === "COMPLETED" ? heldHours(stageDurations(t, events, now, taskSpan(cal, { assigneeId: t.assigneeId, reviewerId, assignedById }))).assignee : null,
+  }));
 }
+
+/** Reviews each person was asked for (review responsiveness): every round sent to them, by the month it was sent,
+ * answered within 8 working hours on their clock or not. */
+export const loadReviewItems = cache(async (now: Date): Promise<Map<string, ReviewItem[]>> => {
+  const [rounds, cal] = await Promise.all([
+    db.reviewRound.findMany({ select: { submittedAt: true, decidedAt: true, decidedById: true, task: { select: { reviewerId: true, assignedById: true, assigneeId: true } } } }),
+    loadWorkCalendar(),
+  ]);
+  const map = new Map<string, ReviewItem[]>();
+  for (const r of rounds) {
+    const who = r.decidedById ?? reviewerOf(r.task);
+    if (who === r.task.assigneeId) continue; // nobody reviews their own work
+    const hours = workingHours(cal, who, r.submittedAt, r.decidedAt ?? now);
+    if (!r.decidedAt && hours <= REVIEW_RESPONSE_HOURS) continue; // still within time
+    map.set(who, [...(map.get(who) ?? []), { month: dayIn(r.submittedAt, TIME_ZONE).slice(0, 7), inTime: !!r.decidedAt && hours <= REVIEW_RESPONSE_HOURS }]);
+  }
+  return map;
+});
 
 /** Active tasks on each person's desk today (the workload part of the live month). */
 export function activeByPerson(tasks: ScoreTask[]): Map<string, number> {
@@ -43,7 +82,7 @@ export type SnapshotRow = MonthScore & { id: string | null; state: "live" | "loc
 export async function lockFinishedMonths(userIds: string[], tasks: ScoreTask[], now: Date): Promise<void> {
   const live = liveMonth(now);
   if (!userIds.length) return;
-  const existing = await db.performanceSnapshot.findMany({ where: { userId: { in: userIds } }, select: { userId: true, month: true } });
+  const [existing, reviews] = await Promise.all([db.performanceSnapshot.findMany({ where: { userId: { in: userIds } }, select: { userId: true, month: true } }), loadReviewItems(now)]);
   const have = new Set(existing.map((s) => `${s.userId}|${s.month}`));
   const rows: Prisma.PerformanceSnapshotCreateManyInput[] = [];
   for (const userId of userIds) {
@@ -51,7 +90,7 @@ export async function lockFinishedMonths(userIds: string[], tasks: ScoreTask[], 
     const months = new Set(mine.map((t) => taskMonth(t, TIME_ZONE)).filter((m) => m < live));
     for (const month of months) {
       if (have.has(`${userId}|${month}`)) continue;
-      const s = monthScore(mine, month, now, TIME_ZONE);
+      const s = monthScore(mine, month, now, TIME_ZONE, undefined, reviews.get(userId));
       if (!s) continue;
       rows.push({
         userId,
@@ -95,7 +134,7 @@ export async function scoreHistory(userId: string, tasks: ScoreTask[], now: Date
       amendReason: s.amendReason,
       amendedBy: s.amendedBy?.name ?? null,
     }));
-  const current = monthScore(tasks, live, now, TIME_ZONE, activeNow);
+  const current = monthScore(tasks, live, now, TIME_ZONE, activeNow, (await loadReviewItems(now)).get(userId));
   if (current) rows.push({ ...current, id: null, state: "live", lockedAt: null, amendReason: null, amendedBy: null });
   return rows;
 }
@@ -105,6 +144,7 @@ export async function monthBoard(people: { id: string; name: string }[], tasks: 
   const live = liveMonth(now);
   if (month >= live) {
     const active = activeByPerson(tasks);
+    const reviews = await loadReviewItems(now);
     return people
       .map((p) => {
         const s = monthScore(
@@ -113,6 +153,7 @@ export async function monthBoard(people: { id: string; name: string }[], tasks: 
           now,
           TIME_ZONE,
           active.get(p.id) ?? 0,
+          reviews.get(p.id),
         );
         return s ? { userId: p.id, name: p.name, score: s.score, tier: s.tier } : null;
       })

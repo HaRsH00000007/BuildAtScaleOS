@@ -1,7 +1,8 @@
 import { can, getCurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { getPriorityLabels } from "@/lib/priority-labels";
 import { formatDate, monthLabel } from "@/lib/format";
-import { formatDayIn, formatDuration, PIPELINE_STATUS_LABEL, PRIORITY_LABEL, reviewWait, SLA_LABEL, slaStatus, taskMonth, turnaroundHours, urgencyColumn } from "@/lib/ops-metrics";
+import { formatDayIn, formatDuration, PIPELINE_STATUS_LABEL, reviewWait, SLA_LABEL, slaStatus, taskMonth, turnaroundHours, urgencyColumn } from "@/lib/ops-metrics";
 import { PIPELINE_SORTS, pipelineWhere, readPipelineFilters } from "@/lib/ops-pipeline";
 import { dayIn } from "@/lib/ops-metrics";
 import { TIME_ZONE } from "@/lib/org";
@@ -30,6 +31,7 @@ export async function GET(request: Request) {
     },
   });
   const now = new Date();
+  const priorityLabel = await getPriorityLabels();
   // Same Just me / Everyone scope and chip as the screen.
   const tasks = applyChips(all, f.scope, f.chip, user.id, dayIn(now, TIME_ZONE)).shown;
   // The sheet's 20 columns in its order, then fields the sheet does not have.
@@ -43,7 +45,7 @@ export async function GET(request: Request) {
         t.project.name,
         t.project.client.name,
         t.assignee.name,
-        PRIORITY_LABEL[t.priority],
+        priorityLabel[t.priority],
         formatDayIn(t.startDate, TIME_ZONE),
         formatDate(t.deadline),
         formatDayIn(t.completedDate, TIME_ZONE),

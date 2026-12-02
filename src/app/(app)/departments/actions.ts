@@ -18,7 +18,7 @@ async function save(write: () => Promise<unknown>) {
   try {
     await write();
   } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") redirect("/departments?error=duplicate");
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") redirect("/settings?tab=lists&error=duplicate");
     throw err;
   }
   revalidatePath("/departments");
@@ -28,7 +28,7 @@ async function save(write: () => Promise<unknown>) {
 export async function addDepartment(formData: FormData) {
   await assertPermission("people.manage");
   const name = readName(formData);
-  if (!name) redirect("/departments?error=name");
+  if (!name) redirect("/settings?tab=lists&error=name");
   await save(() => db.department.create({ data: { name } }));
 }
 
@@ -41,7 +41,7 @@ export async function deleteDepartment(formData: FormData) {
 export async function addTaskType(formData: FormData) {
   await assertPermission("people.manage");
   const name = readName(formData);
-  if (!name) redirect("/departments?error=name");
+  if (!name) redirect("/settings?tab=lists&error=name");
   await save(() => db.taskType.create({ data: { name, departmentId: String(formData.get("departmentId")) } }));
 }
 

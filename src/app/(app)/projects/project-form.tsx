@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import { ActionForm, Field, SubmitButton } from "@/components/forms";
+import { PeoplePicker } from "@/components/people-picker";
 import { cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
 
-// Edit project. New projects use the Harmony wizard (project-wizard.tsx); members, income and expenses are edited
-// from the workspace's Members and Expenses tabs.
+// Edit project. New projects use the Harmony wizard (project-wizard.tsx); income and expenses are edited from the
+// workspace's Expenses tab. The lead and members can be changed here as well as on the Members tab.
 
 type ProjectValues = {
   name: string;
@@ -21,17 +22,22 @@ type ProjectValues = {
   isPublic: boolean;
   value: string;
   otherClientIds: string[];
+  leadId: string;
+  memberIds: string[];
 };
 
 export function ProjectForm({
   action,
   clients,
+  people,
   project,
 }: {
   action: (s: ActionState, f: FormData) => Promise<ActionState>;
   clients: { id: string; name: string }[];
+  people: { id: string; name: string }[];
   project: ProjectValues;
 }) {
+  const [leadId, setLeadId] = useState(project.leadId);
   const [billable, setBillable] = useState(project.isBillable);
   const [isPublic, setPublic] = useState(project.isPublic);
   return (
@@ -72,6 +78,7 @@ export function ProjectForm({
                   <option value="ON_HOLD">On hold</option>
                   <option value="COMPLETED">Completed</option>
                   <option value="CANCELLED">Cancelled</option>
+                  <option value="ARCHIVED">Archived</option>
                 </select>
               </Field>
               <Field label="Project value (₹, monthly for retainers)" name="value" error={err.value}>
@@ -83,6 +90,22 @@ export function ProjectForm({
               <Field label="Target due date" name="endDate" error={err.endDate}>
                 <input id="endDate" name="endDate" type="date" defaultValue={project.endDate} className="input" />
               </Field>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-[240px_1fr]">
+              <Field label="Lead" name="leadId" error={err.leadId} required>
+                <select id="leadId" name="leadId" value={leadId} onChange={(e) => setLeadId(e.target.value)} className="input" required>
+                  {!people.some((p) => p.id === leadId) && <option value="">Choose the lead</option>}
+                  {people.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <div>
+                <span className="label">Members (they can open the project and its tasks)</span>
+                <PeoplePicker name="memberIds" people={people} defaultIds={project.memberIds} exclude={[leadId]} label="Add a member" placeholder="+ Add a member" />
+              </div>
             </div>
             {clients.length > 1 && (
               <fieldset>

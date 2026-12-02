@@ -10,6 +10,7 @@ import { ON_TIME_TARGET } from "@/lib/ops-overview";
 import { monthOptions } from "@/lib/ops-pipeline";
 import { TIME_ZONE } from "@/lib/org";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
+import { loadWorkCalendar } from "@/lib/work-calendar";
 import { FilterForm } from "../pipeline-forms";
 
 // Pipeline insights (UI handoff: Insights.html): where work piles up and which stage is slowest. Month, Client and
@@ -32,7 +33,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Sea
   if (client) where.push({ project: { OR: [{ clientId: client }, { otherClients: { some: { clientId: client } } }] } });
   if (team) where.push({ assignee: { departmentId: team } });
 
-  const [rows, clients, teams, people] = await Promise.all([
+  const [rows, clients, teams, people, cal] = await Promise.all([
     db.task.findMany({
       where: { AND: where },
       select: {
@@ -49,6 +50,8 @@ export default async function InsightsPage({ searchParams }: { searchParams: Sea
         firstSubmittedTime: true,
         revisionCount: true,
         assigneeId: true,
+        reviewerId: true,
+        assignedById: true,
         assignee: { select: { name: true } },
         project: { select: { client: { select: { name: true } } } },
         events: { where: { toStatus: { not: null } }, select: { createdAt: true, fromStatus: true, toStatus: true }, orderBy: { createdAt: "asc" } },
@@ -57,6 +60,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Sea
     db.client.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.department.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.user.findMany({ where: { status: "ACTIVE", ...(team ? { departmentId: team } : {}) }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    loadWorkCalendar(),
   ]);
   const data = insights(
     rows.map(({ assignee, project, ...t }) => ({ ...t, assigneeName: assignee.name, clientName: project.client.name })),
@@ -64,6 +68,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Sea
     now,
     TIME_ZONE,
     people,
+    cal,
   );
   const taskHref = (o: Record<string, string | undefined>) => withParams("/ops/pipeline", {}, { scope: "all", month: "all", client, ...o });
   const backlogMax = Math.max(1, ...data.backlog.map((b) => b.count));
@@ -76,7 +81,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Sea
     {
       label: "Avg review wait",
       value: data.avgReviewWait == null ? "—" : `${data.avgReviewWait.toFixed(1)} h`,
-      note: `target under ${REVIEW_WAIT_TARGET_HOURS} h`,
+      note: `working hours · target under ${REVIEW_WAIT_TARGET_HOURS} h`,
       tone: data.avgReviewWait != null && data.avgReviewWait > REVIEW_WAIT_TARGET_HOURS ? "red" : "ink",
       href: taskHref({ status: "PENDING_APPROVAL" }),
     },
@@ -178,7 +183,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Sea
 
         <section aria-labelledby="st-h" className="min-w-0 rounded-2xl border border-line bg-surface p-5">
           <h2 id="st-h" className="mb-4 text-[22px] text-ink">
-            Average days in each stage <span className="text-xs font-normal text-muted">· tasks approved {monthName}</span>
+            Average working days in each stage <span className="text-xs font-normal text-muted">· tasks approved {monthName}</span>
           </h2>
           {data.stageDays.length === 0 ? (
             <p className="text-sm text-muted">No task was approved {monthName} yet.</p>
@@ -197,7 +202,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Sea
               </div>
               {data.slowest && (
                 <p className="mt-4 text-[13px] text-muted">
-                  <b className="font-semibold text-ink">{PIPELINE_STATUS_LABEL[data.slowest.status]}</b> is the slowest stage, at {data.slowest.days.toFixed(1)} days on average across {data.closedCount} approved task
+                  <b className="font-semibold text-ink">{PIPELINE_STATUS_LABEL[data.slowest.status]}</b> is the slowest stage, at {data.slowest.days.toFixed(1)} working days on average across {data.closedCount} approved task
                   {data.closedCount === 1 ? "" : "s"}.
                 </p>
               )}

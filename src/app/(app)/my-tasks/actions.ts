@@ -3,11 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { AuthorizationError, can, getCurrentUser, type CurrentUser } from "@/lib/auth";
+import { AuthorizationError, getCurrentUser, type CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formObject, fromZod, toActionError, type ActionState } from "@/lib/actions";
 import { PRIORITIES, TIME_SLOTS } from "@/lib/ops-metrics";
-import { canManageProject, canViewProject } from "@/lib/projects";
+import { cleanName, findOrCreateAssetFormat, NEW_OPTION } from "@/lib/list-options";
+import { canViewProject } from "@/lib/projects";
 import { isTaskAssigner } from "@/lib/task-access";
 import { canDeleteTask, canEditTask, canReassignTask, LOGGABLE, type TaskAction } from "@/lib/tasks";
 import { runTaskAction } from "@/lib/task-workflow";
@@ -30,6 +31,7 @@ const taskSchema = z.object({
   estimatedHours: z.coerce.number().min(0).max(1000).optional(),
   priority: z.enum(PRIORITIES as [string, ...string[]]).default("NORMAL"),
   assetFormat: z.string().max(80).optional(),
+  newAssetFormat: z.string().max(60).optional(),
   notes: z.string().max(2000, "Keep notes under 2000 characters").optional(),
   hideFromClientReport: z
     .string()
@@ -71,20 +73,32 @@ function withQuery(path: string, add: Record<string, string>) {
   return url.pathname + url.search;
 }
 
-async function checkTaskInput(user: CurrentUser, data: TaskInput) {
+/** Checks the form and settles the asset format (a new one typed on the form is added to the shared list, or matched to
+ * an existing one whatever its case). Anyone may assign a task to anyone active (review feedback); the assignee and
+ * reviewer are added to the project so they can open it. */
+async function checkTaskInput(user: CurrentUser, data: TaskInput): Promise<ActionState | { assetFormat: string | null }> {
   if (!(await canViewProject(user, data.projectId))) throw new AuthorizationError("You are not on this project");
-  const member = await db.projectMember.findUnique({ where: { projectId_userId: { projectId: data.projectId, userId: data.assigneeId } } });
-  if (!member) return fieldError("assigneeId", "The assignee must be a member of the project");
+  const assignee = await db.user.findFirst({ where: { id: data.assigneeId, status: "ACTIVE" }, select: { id: true } });
+  if (!assignee) return fieldError("assigneeId", "Choose an active team member");
   if (data.reviewerId) {
     if (data.reviewerId === data.assigneeId) return fieldError("reviewerId", "The assignee cannot review their own task");
     const reviewer = await db.user.findFirst({ where: { id: data.reviewerId, status: "ACTIVE" }, select: { id: true } });
     if (!reviewer) return fieldError("reviewerId", "Choose an active team member");
   }
-  if (data.assetFormat && !(await db.assetFormat.findUnique({ where: { name: data.assetFormat } }))) return fieldError("assetFormat", "Choose an asset format from the list");
-  if (data.assigneeId !== user.id && !(await canManageProject(user, data.projectId)) && !can(user, "tasks.manage")) {
-    throw new AuthorizationError("Only project managers can assign tasks to others");
+  if (data.assetFormat === NEW_OPTION) {
+    const typed = cleanName(data.newAssetFormat);
+    if (!typed) return fieldError("newAssetFormat", "Type the new asset format (2 to 60 characters)");
+    return { assetFormat: (await findOrCreateAssetFormat(typed)).name };
   }
-  return null;
+  if (data.assetFormat && !(await db.assetFormat.findUnique({ where: { name: data.assetFormat } }))) return fieldError("assetFormat", "Choose an asset format from the list");
+  return { assetFormat: data.assetFormat ?? null };
+}
+
+/** Puts the task's assignee and reviewer on its project (as members) so they can open it. */
+async function addToProject(projectId: string, userIds: (string | null | undefined)[]) {
+  for (const userId of new Set(userIds.filter((u): u is string => !!u))) {
+    await db.projectMember.upsert({ where: { projectId_userId: { projectId, userId } }, create: { projectId, userId, role: "MEMBER" }, update: {} });
+  }
 }
 
 export async function createTask(_: ActionState, formData: FormData): Promise<ActionState> {
@@ -93,16 +107,17 @@ export async function createTask(_: ActionState, formData: FormData): Promise<Ac
     const user = await signedIn();
     const parsed = taskSchema.safeParse(formObject(formData));
     if (!parsed.success) return fromZod(parsed.error);
-    const problem = await checkTaskInput(user, parsed.data);
-    if (problem) return problem;
+    const checked = await checkTaskInput(user, parsed.data);
+    if (!("assetFormat" in checked)) return checked;
     // A blocker picked on the form creates the task On hold, with that reason (UI handoff: More options › Blocker).
     const blockerId = String(formData.get("blockerTypeId") ?? "");
     const blocker = blockerId ? await db.blockerType.findUnique({ where: { id: blockerId }, select: { id: true } }) : null;
     if (blockerId && !blocker) return fieldError("blockerTypeId", "Choose a blocker from the list");
     created = await db.task.create({
-      data: { ...taskData(parsed.data), assignedById: user.id, ...(blocker ? { status: "ON_HOLD" as const, blockerTypeId: blocker.id } : {}) },
+      data: { ...taskData(parsed.data), assetFormat: checked.assetFormat, assignedById: user.id, ...(blocker ? { status: "ON_HOLD" as const, blockerTypeId: blocker.id } : {}) },
       select: { id: true, code: true, projectId: true },
     });
+    await addToProject(created.projectId, [parsed.data.assigneeId, parsed.data.reviewerId]);
   } catch (err) {
     return toActionError(err);
   }
@@ -126,13 +141,15 @@ export async function updateTask(id: string, _: ActionState, formData: FormData)
     const reassigned = parsed.data.assigneeId !== task.assigneeId;
     if (reassigned && !canReassignTask(task.status, ctx)) return { error: "This task cannot be reassigned in its current state." };
     if (!reassigned && !canEditTask(task.status, ctx)) return { error: "This task cannot be edited in its current state." };
-    const problem = await checkTaskInput(user, parsed.data);
-    if (problem) return problem;
+    const checked = await checkTaskInput(user, parsed.data);
+    if (!("assetFormat" in checked)) return checked;
+    await addToProject(parsed.data.projectId, [parsed.data.assigneeId, parsed.data.reviewerId]);
     await db.task.update({
       where: { id },
       data: {
         ...(reassigned ? { events: { create: { userId: user.id, kind: "STATUS", action: "reassign", fromStatus: task.status, toStatus: "PIPELINE" } } } : {}),
         ...taskData(parsed.data),
+        assetFormat: checked.assetFormat,
         // Reassigned (incl. Declined) tasks go back to the new assignee's pipeline.
         ...(reassigned ? { status: "PIPELINE", startedAt: null } : {}),
       },

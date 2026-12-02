@@ -62,6 +62,12 @@ model User {
   perfSnapshots   PerformanceSnapshot[] @relation("SnapshotUser")
   perfAmended     PerformanceSnapshot[] @relation("SnapshotAmender")
   reportsApproved ClientReport[]        @relation("ReportApprover")
+  departmentsLed  DepartmentManager[]
+  filesUploaded   ProjectFile[]
+  leaveRequests   LeaveRequest[]        @relation("LeaveRequester")
+  leaveBackups    LeaveRequest[]        @relation("LeaveBackup")
+  leaveDecided    LeaveRequest[]        @relation("LeaveDecider")
+  customHours     CustomHours[]
   inboxReadAt     DateTime? // Inbox: notifications after this are unread (Mark all read moves it)
 
   // Profile and notifications (Settings › Profile). `phone` doubles as the WhatsApp number. Stored now; reminders are
@@ -100,12 +106,25 @@ model Session {
 
 // Teams. "My Team" on My Tasks means the same department.
 model Department {
-  id        String     @id @default(cuid())
-  name      String     @unique
-  members   User[]     @relation("DepartmentMembers")
-  taskTypes TaskType[]
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
+  id           String              @id @default(cuid())
+  name         String              @unique
+  members      User[]              @relation("DepartmentMembers")
+  taskTypes    TaskType[]
+  // Harmony-style department details (Settings › Departments): who manages it and the designations it uses.
+  managers     DepartmentManager[]
+  designations String[]            @default([])
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+}
+
+model DepartmentManager {
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([departmentId, userId])
+  @@index([userId])
 }
 
 model TaskType {
@@ -181,6 +200,7 @@ enum ProjectStatus {
   ON_HOLD
   COMPLETED
   CANCELLED
+  ARCHIVED // closed and put away: hidden from lists, kept with its tasks and money (projects are archived, never deleted)
 }
 
 model Project {
@@ -206,6 +226,7 @@ model Project {
   financeEntries ProjectFinanceEntry[]
   workstreams    Workstream[]
   otherClients   ProjectClient[]
+  files          ProjectFile[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -249,6 +270,25 @@ model ProjectFinanceEntry {
   createdAt   DateTime    @default(now())
 
   @@index([projectId, date])
+}
+
+// Files kept on a project. Invoices tab: invoices sent to the client are uploaded here for safekeeping. The bytes live
+// in the database (small PDFs and images), so the app needs no separate file store.
+model ProjectFile {
+  id           String   @id @default(cuid())
+  projectId    String
+  project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  kind         String   @default("INVOICE")
+  name         String
+  mimeType     String
+  size         Int
+  data         Bytes
+  note         String?
+  uploadedById String
+  uploadedBy   User     @relation(fields: [uploadedById], references: [id])
+  createdAt    DateTime @default(now())
+
+  @@index([projectId, kind])
 }
 
 // Areas of a project such as SEO or Paid Media. Deleting one keeps its tasks on the project.
@@ -477,11 +517,90 @@ model TimeEntry {
 model OrgSettings {
   id                   String   @id @default("org")
   name                 String   @default("BuildAtScaleOS")
-  // Task completion rules (same defaults as the platform: approval on, auto-approve tasks up to 2 h).
+  // Task completion rules. Auto-approval was switched off for good (review feedback, Nov 2026): every submission waits
+  // for its reviewer. The columns stay so older data reads the same.
   taskApprovalRequired Boolean  @default(true)
-  autoApproveTasks     Boolean  @default(true)
+  autoApproveTasks     Boolean  @default(false)
   autoApproveMaxHours  Decimal  @default(2) @db.Decimal(5, 2)
+  // Settings › Lists › Manage priorities: custom names for the four priority levels ({ URGENT: "Critical", … }).
+  priorityLabels       Json?
+  // Working hours (Settings › Working hours and holidays): task time counts only inside these, on these weekdays
+  // (0 = Sunday), minus holidays and approved leave. "HH:MM" in the org time zone.
+  dayStart             String   @default("10:00")
+  dayEnd               String   @default("18:00")
+  workDays             Int[]    @default([1, 2, 3, 4, 5, 6])
   updatedAt            DateTime @updatedAt
+}
+
+// A day the clock pauses for everyone. Entered by hand in Settings; no limit.
+model Holiday {
+  id        String   @id @default(cuid())
+  date      DateTime @unique @db.Date
+  name      String
+  createdAt DateTime @default(now())
+}
+
+enum LeaveKind {
+  TIME_OFF // dates off
+  HOURS // a request for different daily hours
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  DECLINED
+}
+
+enum LeaveHalf {
+  FULL
+  AM // morning off
+  PM // afternoon off
+}
+
+// Time off and different-hours requests (Time off and hours form). Nothing changes until an admin approves: then the
+// person's clock pauses on those days, their tasks due while away are kept with a later due date or handed over as
+// planned, and reviews sent to them go to the backup reviewer. `applied` records what approval changed, for Undo.
+model LeaveRequest {
+  id                String      @id @default(cuid())
+  userId            String
+  user              User        @relation("LeaveRequester", fields: [userId], references: [id], onDelete: Cascade)
+  kind              LeaveKind   @default(TIME_OFF)
+  status            LeaveStatus @default(PENDING)
+  fromDate          DateTime    @db.Date
+  toDate            DateTime?   @db.Date // time off: last day off; hours: until (optional)
+  half              LeaveHalf   @default(FULL) // a single day can be half
+  startTime         String? // hours: "HH:MM"
+  endTime           String?
+  note              String?
+  backupReviewerId  String?
+  backupReviewer    User?       @relation("LeaveBackup", fields: [backupReviewerId], references: [id], onDelete: SetNull)
+  plan              Json? // { taskId: "keep" | userId }
+  applied           Json? // what approval changed: due dates, assignees, reviewers, custom hours
+  reviewersRestored Boolean     @default(false) // reviews went back to the person after their leave
+  decidedById       String?
+  decidedBy         User?       @relation("LeaveDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decidedAt         DateTime?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  @@index([userId, fromDate])
+  @@index([status])
+}
+
+// Someone's own working hours (Settings › Custom hours). Their clock counts only inside these, from `fromDate` to
+// `untilDate` (open-ended when empty). Removing one ends it the day before, so past time keeps the hours it had.
+model CustomHours {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  startTime String // "HH:MM"
+  endTime   String
+  fromDate  DateTime  @db.Date
+  untilDate DateTime? @db.Date
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([userId])
 }
 
 enum ClientReportStatus {

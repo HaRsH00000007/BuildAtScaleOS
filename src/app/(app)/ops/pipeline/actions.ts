@@ -6,11 +6,15 @@ import { assertPermission, AuthorizationError } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formObject, fromZod, toActionError, type ActionState } from "@/lib/actions";
 import { resolveBlockerType } from "@/lib/blocker-types";
-import { BLOCKER_NAME_MAX, NEW_BLOCKER, normaliseBlockerName, dayIn, PRIORITIES, PRIORITY_LABEL, TIME_SLOTS } from "@/lib/ops-metrics";
+import { BLOCKER_NAME_MAX, NEW_BLOCKER, normaliseBlockerName, dayIn, PRIORITIES, TIME_SLOTS } from "@/lib/ops-metrics";
+import { getPriorityLabels } from "@/lib/priority-labels";
 import { TIME_ZONE } from "@/lib/org";
 import { isTaskAssigner } from "@/lib/task-access";
 import { runTaskAction } from "@/lib/task-workflow";
-import type { TaskAction } from "@/lib/tasks";
+import { elapsedHours, type TaskAction, type TaskStatus } from "@/lib/tasks";
+
+/** Statuses in which the panel can hand a task to someone else. */
+const REASSIGNABLE: TaskStatus[] = ["PIPELINE", "IN_PROGRESS", "ON_HOLD", "REJECTED", "DECLINED"];
 
 // Task Pipeline actions. Status changes go through the shared workflow (same rules as My Tasks); priority and
 // reviewer are assigner rights; the blocker can be edited by the assignee or an assigner. Whoever sets a blocker can
@@ -22,7 +26,7 @@ function refresh() {
   revalidatePath("/projects");
 }
 
-const SIMPLE_ACTIONS = ["start", "deny", "resume", "complete", "approve", "reject", "revert", "client_review"] as const;
+const SIMPLE_ACTIONS = ["start", "deny", "resume", "complete", "approve", "reject", "revert", "client_review", "done"] as const;
 
 export async function moveTask(formData: FormData) {
   const user = await assertPermission("ops.view");
@@ -109,7 +113,8 @@ export async function setPriority(formData: FormData) {
   const task = await db.task.findUniqueOrThrow({ where: { id: String(formData.get("id")) } });
   if (!(await isTaskAssigner(user, task))) throw new AuthorizationError("Only whoever assigned the task or a project manager can change its priority");
   if (task.priority === priority) return;
-  await db.task.update({ where: { id: task.id }, data: { priority, events: { create: { userId: user.id, kind: "PRIORITY", note: `${PRIORITY_LABEL[task.priority]} → ${PRIORITY_LABEL[priority]}` } } } });
+  const label = await getPriorityLabels();
+  await db.task.update({ where: { id: task.id }, data: { priority, events: { create: { userId: user.id, kind: "PRIORITY", note: `${label[task.priority]} → ${label[priority]}` } } } });
   refresh();
 }
 
@@ -196,6 +201,41 @@ export async function setPreviewLink(taskId: string, _: ActionState, formData: F
   }
   refresh();
   return {};
+}
+
+/** Reassign from the task panel (review feedback): whoever assigned the task, a project manager or tasks.manage can hand
+ * it to anyone active. Work not yet under review goes back to Backlog for the new assignee (the running timer is saved
+ * as the old assignee's time); tasks under review or done keep their assignee. The new assignee joins the project. */
+export async function setAssignee(formData: FormData) {
+  const user = await assertPermission("ops.view");
+  const task = await db.task.findUniqueOrThrow({ where: { id: String(formData.get("id")) }, include: { assignee: { select: { name: true } } } });
+  if (!(await isTaskAssigner(user, task))) throw new AuthorizationError("Only whoever assigned the task or a project manager can change the assignee");
+  if (!REASSIGNABLE.includes(task.status)) throw new AuthorizationError("A task under review or done keeps its assignee. Reopen it first.");
+  const next = await db.user.findFirst({ where: { id: String(formData.get("assigneeId") ?? ""), status: "ACTIVE" }, select: { id: true, name: true } });
+  if (!next) throw new AuthorizationError("Choose an active team member");
+  if (next.id === task.assigneeId) return;
+  if (next.id === task.reviewerId) throw new AuthorizationError("The reviewer cannot also be the assignee. Change the reviewer first.");
+  const now = new Date();
+  await db.$transaction(async (tx) => {
+    if (task.startedAt) {
+      const hours = elapsedHours(task.startedAt, now);
+      if (hours > 0) {
+        const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+        await tx.timeEntry.create({ data: { userId: task.assigneeId, projectId: task.projectId, taskId: task.id, date, hours, note: "Timer" } });
+      }
+    }
+    await tx.projectMember.upsert({ where: { projectId_userId: { projectId: task.projectId, userId: next.id } }, create: { projectId: task.projectId, userId: next.id, role: "MEMBER" }, update: {} });
+    await tx.task.update({
+      where: { id: task.id },
+      data: {
+        assigneeId: next.id,
+        status: "PIPELINE",
+        startedAt: null,
+        events: { create: { userId: user.id, kind: "STATUS", action: "reassign", fromStatus: task.status, toStatus: "PIPELINE", note: `${task.assignee.name} → ${next.name}` } },
+      },
+    });
+  });
+  refresh();
 }
 
 export async function setReviewer(formData: FormData) {

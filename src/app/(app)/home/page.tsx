@@ -8,8 +8,9 @@ import { completionPct, dateDay, dayIn, dueText, isInReview, isOpen, PIPELINE_ST
 import { monthOptions } from "@/lib/ops-pipeline";
 import { ON_TIME_TARGET } from "@/lib/ops-overview";
 import { TIME_ZONE } from "@/lib/org";
+import { offToday, restoreReviewersAfterLeave } from "@/lib/leave";
 import { monthScore } from "@/lib/performance";
-import { activeByPerson, liveMonth, loadScoreTasks, lockFinishedMonths, monthBoard, SCORE_TASK_SELECT } from "@/lib/performance-data";
+import { activeByPerson, liveMonth, loadReviewItems, loadScoreTasks, lockFinishedMonths, monthBoard, SCORE_TASK_SELECT } from "@/lib/performance-data";
 import { FilterForm } from "../ops/pipeline/pipeline-forms";
 import { InboxBell } from "@/components/mobile-nav";
 import { unreadCount } from "@/lib/inbox";
@@ -58,6 +59,8 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
         code: true,
         title: true,
         priority: true,
+        reviewerId: true,
+        assignedById: true,
         projectId: true,
         project: { select: { name: true } },
         assignee: { select: { name: true } },
@@ -82,6 +85,9 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
       },
     }),
   ]);
+  // Reviews held by a backup go back to people whose leave is over (no scheduled job), then who is off today.
+  await restoreReviewersAfterLeave(now);
+  const away = await offToday(now);
   // Finished months lock the first time anyone opens Home or My performance after they end.
   await lockFinishedMonths(
     people.map((p) => p.id),
@@ -90,6 +96,10 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
   );
 
   const scoped = mine ? tasks.filter((t) => t.assigneeId === user.id) : tasks;
+  // Work submitted to me for review (same rule as the Tasks "Waiting on me" chip): I'm the reviewer, or I assigned it and
+  // nobody else reviews it. Shown on my Home so reviews are not missed (review feedback).
+  const waitingOnMe = tasks.filter((t) => isInReview(t.status) && t.assigneeId !== user.id && (t.reviewerId === user.id || (!t.reviewerId && t.assignedById === user.id)));
+  const waitingIds = new Set(waitingOnMe.map((t) => t.id));
   const inMonth = <T extends (typeof tasks)[number]>(t: T) => month === "all" || taskMonth(t, TIME_ZONE) === month;
   const overdue = (t: (typeof tasks)[number]) => isOpen(t.status) && !!t.deadline && dateDay(t.deadline) < today;
   const onTimeRate = (list: typeof tasks) => {
@@ -108,7 +118,13 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
   const kpis = mine
     ? [
         { label: "My active work", value: scoped.filter((t) => WORKING.has(t.status)).length, note: "In progress or in review", href: tasksHref({}) },
-        { label: "Waiting on review", value: scoped.filter((t) => isInReview(t.status)).length, note: "Submitted by you", href: tasksHref({ status: "PENDING_APPROVAL" }) },
+        {
+          label: "Reviews waiting on me",
+          value: waitingOnMe.length,
+          note: `Submitted to you · ${scoped.filter((t) => isInReview(t.status)).length} of yours in review`,
+          href: tasksHref({ chip: "waiting" }),
+          red: waitingOnMe.length > 0,
+        },
         { label: "Overdue", value: scoped.filter(overdue).length, note: "Needs action today", href: tasksHref({ chip: "overdue" }), red: true },
         { label: "My on-time rate", value: pctText(onTimeRate(scoped.filter(inMonth))), note: `Target ${ON_TIME_TARGET}% · ${monthName}`, href: tasksHref({ chip: "done" }) },
       ]
@@ -125,7 +141,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
       ];
 
   const byDue = (a: (typeof tasks)[number], b: (typeof tasks)[number]) => (a.deadline?.getTime() ?? Infinity) - (b.deadline?.getTime() ?? Infinity) || a.code.localeCompare(b.code, undefined, { numeric: true });
-  const queue = scoped.filter((t) => WORKING.has(t.status) || overdue(t)).sort(byDue);
+  const queue = [...(mine ? waitingOnMe : []), ...scoped.filter((t) => (WORKING.has(t.status) || overdue(t)) && !waitingIds.has(t.id))].sort(byDue);
   const risk = scoped
     .filter((t) => isOpen(t.status) && t.deadline && daysFrom(today, dateDay(t.deadline)) <= AT_RISK_DAYS)
     .sort(byDue)
@@ -138,17 +154,20 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
   // Leaderboard: past months come from their locked snapshots; a client or project filter scores just that work.
   const boardMonth = month === "all" ? live : month;
   const filtered = !!(client || project);
+  const reviewItems = filtered ? await loadReviewItems(now) : null;
+  const heldById = new Map(allScoreTasks.map((t) => [t.id, t.assigneeHours]));
   const board = filtered
     ? (() => {
         const active = activeByPerson(tasks);
         return people
           .map((p) => {
             const s = monthScore(
-              tasks.filter((t) => t.assigneeId === p.id),
+              tasks.filter((t) => t.assigneeId === p.id).map((t) => ({ ...t, assigneeHours: heldById.get(t.id) })),
               boardMonth,
               now,
               TIME_ZONE,
               boardMonth === live ? (active.get(p.id) ?? 0) : undefined,
+              reviewItems?.get(p.id),
             );
             return s ? { userId: p.id, name: p.name, score: s.score, tier: s.tier } : null;
           })
@@ -259,7 +278,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
             <h2 id="queue-h" className="text-[22px] text-ink">
               {mine ? "My day" : "Team queue"}
             </h2>
-            <span className="text-xs text-muted">In progress, in review or overdue · by due date</span>
+            <span className="text-xs text-muted">{mine ? "In progress, in review, overdue or waiting on your review" : "In progress, in review or overdue"} · by due date</span>
             <Link href={tasksHref({})} className="ml-auto text-[13px] font-medium text-ink underline-offset-4 hover:underline">
               All tasks
             </Link>
@@ -281,7 +300,11 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
                         </span>
                       </span>
                       {t.revisionCount > 0 && <span className="shrink-0 rounded-full border border-line px-1.5 text-[11px] text-muted">Rev {t.revisionCount}</span>}
-                      <span className="hidden w-24 shrink-0 text-xs text-muted sm:block">{PIPELINE_STATUS_LABEL[t.status]}</span>
+                      {mine && waitingIds.has(t.id) ? (
+                        <span className="hidden w-24 shrink-0 text-xs font-semibold text-ink sm:block">Review it</span>
+                      ) : (
+                        <span className="hidden w-24 shrink-0 text-xs text-muted sm:block">{PIPELINE_STATUS_LABEL[t.status]}</span>
+                      )}
                       <span className={cx("w-28 shrink-0 text-right text-xs font-semibold whitespace-nowrap", DUE_TEXT[due.tone])}>{due.label}</span>
                       {!mine && (
                         <span title={t.assignee.name} className="grid size-7 shrink-0 place-items-center rounded-full bg-sunken text-[11px] font-medium text-ink">
@@ -398,6 +421,15 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
           </ul>
         )}
       </section>
+      {/* UI handoff (Dec 2026): Home ends with one small grey line, desktop only. Members see who is off today, never
+          anyone's leave history; the main way in to Time off is each person's Profile. */}
+      <p className="mt-6 hidden text-xs text-muted sm:block">
+        {away.length ? `Off today: ${away.map((a) => a.name + (a.half === "AM" ? " (morning)" : a.half === "PM" ? " (afternoon)" : "")).join(", ")}` : "Off today: nobody"}
+        {" · "}
+        <Link href="/leave" className="underline underline-offset-2 hover:text-ink">
+          Time off or different hours
+        </Link>
+      </p>
     </div>
   );
 }

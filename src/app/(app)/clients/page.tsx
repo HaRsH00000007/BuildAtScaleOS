@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { InlineAction } from "@/components/forms";
 import { Avatar, Badge, Card, cx, EmptyState, LinkButton, Modal, PageHeader, ProgressBar, TabLinks, Tile } from "@/components/ui";
 import { can, requireUser } from "@/lib/auth";
@@ -21,6 +20,7 @@ const PROJECT_STATUS: Record<string, { label: string; tone: "green" | "amber" | 
   ON_HOLD: { label: "On hold", tone: "amber" },
   COMPLETED: { label: "Completed", tone: "slate" },
   CANCELLED: { label: "Cancelled", tone: "slate" },
+  ARCHIVED: { label: "Archived", tone: "slate" },
 };
 const shortDay = (d: Date | null) => (d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "—");
 const badge = (name: string, code: string | null) => code ?? name.replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase();
@@ -29,8 +29,10 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
   const user = await requireUser();
   const canClients = can(user, "clients.manage");
   const canProjects = can(user, "projects.manage");
-  if (!canClients && !canProjects) redirect("/forbidden");
+  // Everyone can open this page: people without client or project rights see the Projects tab with the projects they
+  // are on (review feedback: project members could not find their projects).
   const params = await readParams(searchParams);
+  const showArchived = params.archived === "1";
   const tab = params.tab === "projects" || !canClients ? "projects" : params.tab === "reports" ? "reports" : "clients";
   const href = (o: Record<string, string | undefined>) => withParams("/clients", params, o);
   const now = new Date();
@@ -42,7 +44,13 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
       include: { accountLead: { select: { name: true } }, contacts: { orderBy: { createdAt: "asc" } }, _count: { select: { projects: true } } },
     }),
     db.project.findMany({
-      where: can(user, "projects.view_all") ? {} : { OR: [{ isPublic: true }, { members: { some: { userId: user.id } } }] },
+      where: {
+        AND: [
+          can(user, "projects.view_all") ? {} : { OR: [{ isPublic: true }, { members: { some: { userId: user.id } } }] },
+          // Archived projects are put away: listed only on request.
+          { status: showArchived ? "ARCHIVED" : { not: "ARCHIVED" } },
+        ],
+      },
       orderBy: [{ status: "asc" }, { name: "asc" }],
       select: {
         id: true,
@@ -314,7 +322,7 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
       ) : (
         <section className="overflow-hidden rounded-2xl border border-line bg-surface">
           {projectRows.length === 0 ? (
-            <p className="px-5 py-10 text-center text-sm text-muted">No projects yet.</p>
+            <p className="px-5 py-10 text-center text-sm text-muted">{showArchived ? "No archived projects." : canProjects ? "No projects yet." : "You are not on any project yet. Projects you lead or are a member of show here."}</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[820px] text-sm">
@@ -368,11 +376,16 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
               </table>
             </div>
           )}
-          <p className="border-t border-line-soft px-5 py-3 text-[13px] text-muted">Opening a project shows its project page; a new task from there pre-fills the project.</p>
+          <p className="border-t border-line-soft px-5 py-3 text-[13px] text-muted">
+            Opening a project shows its project page; a new task from there pre-fills the project.{" "}
+            <Link href={withParams("/clients", {}, { tab: "projects", archived: showArchived ? undefined : "1" })} className="text-ink underline underline-offset-2">
+              {showArchived ? "Back to current projects" : "Show archived projects"}
+            </Link>
+          </p>
         </section>
       )}
 
-      {(params.new === "client" || params.new === "project") && (
+      {((params.new === "client" && canClients) || (params.new === "project" && canProjects)) && (
         <Modal title={params.new === "client" ? "New client" : "New project"} closeHref={closeHref}>
           <ClientProjectForm
             startKind={params.new === "project" && canProjects ? "project" : "client"}

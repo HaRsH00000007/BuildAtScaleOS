@@ -2,10 +2,10 @@
 // is an assumption (A). Pure: the page passes counted tasks in.
 import type { TaskStatus } from "./tasks";
 
-export type ProjectStatus = "ACTIVE" | "ON_HOLD" | "COMPLETED" | "CANCELLED";
+export type ProjectStatus = "ACTIVE" | "ON_HOLD" | "COMPLETED" | "CANCELLED" | "ARCHIVED";
 
 // The sheet calls an active project "In Progress"; this app uses that label everywhere (the platform said "Active").
-export const PORTFOLIO_STATUS_LABEL: Record<ProjectStatus, string> = { ACTIVE: "In progress", ON_HOLD: "On hold", COMPLETED: "Completed", CANCELLED: "Cancelled" };
+export const PORTFOLIO_STATUS_LABEL: Record<ProjectStatus, string> = { ACTIVE: "In progress", ON_HOLD: "On hold", COMPLETED: "Completed", CANCELLED: "Cancelled", ARCHIVED: "Archived" };
 export const PORTFOLIO_STATUSES = Object.keys(PORTFOLIO_STATUS_LABEL) as ProjectStatus[];
 
 export type Progress = { total: number; completed: number; rate: number };

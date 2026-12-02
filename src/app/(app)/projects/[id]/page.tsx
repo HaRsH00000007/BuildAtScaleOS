@@ -1,11 +1,10 @@
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { InlineAction } from "@/components/forms";
 import { MonthPicker } from "@/components/month-picker";
 import { Card, cx, Dot, LinkButton, PageHeader, Segmented, Tile } from "@/components/ui";
 import { can, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { PIPELINE_HOME, pipelineOnly } from "@/lib/deploy";
 import { computeFinancials, formatINR, isMonthScoped } from "@/lib/finance";
 import { formatPct, monthLabel } from "@/lib/format";
 import { BILLING_LABEL } from "@/lib/labels";
@@ -15,9 +14,9 @@ import { TIME_ZONE } from "@/lib/org";
 import { canManageProject, canSeeProjectFinance, canViewProject, loadFinanceTotals } from "@/lib/projects";
 import { when } from "@/components/task-sections";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
-import { deleteProject } from "../actions";
+import { archiveProject, restoreProject } from "../actions";
 import { navParams, readNavigator } from "../navigator";
-import { ExpensesTab, MembersTab, OverviewTab, PLACEHOLDER_TABS, PlaceholderTab, TAB_LABEL, TABS, TasksTab, type Tab } from "../workspace-tabs";
+import { ExpensesTab, InvoicesTab, MembersTab, OverviewTab, PLACEHOLDER_TABS, PlaceholderTab, TAB_LABEL, TABS, TasksTab, type Tab } from "../workspace-tabs";
 import { WorkstreamDialog, WorkstreamIntro } from "../workspace-forms";
 
 // Project page (UI handoff: Project.html): breadcrumb, header with client chips, lead, dates and status; progress with
@@ -30,7 +29,6 @@ const shortDay = (d: Date | null) => (d ? d.toLocaleDateString("en-GB", { day: "
 
 export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SearchParams }) {
   const user = await requireUser();
-  if (pipelineOnly() && !can(user, "projects.manage")) redirect(PIPELINE_HOME);
   const { id } = await params;
   const sp = await readParams(searchParams);
   if (!(await canViewProject(user, id))) notFound();
@@ -149,9 +147,15 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                     Open in Tasks
                   </Link>
                   <div className="mt-1 border-t border-line-soft px-1 pt-1.5">
-                    <InlineAction action={deleteProject} hidden={{ id }} variant="danger" confirm={`Delete ${project.name} with all its tasks, time entries and expenses?`}>
-                      Delete project
-                    </InlineAction>
+                    {project.status === "ARCHIVED" ? (
+                      <InlineAction action={restoreProject} hidden={{ id }}>
+                        Restore project
+                      </InlineAction>
+                    ) : (
+                      <InlineAction action={archiveProject} hidden={{ id }} variant="danger" confirm={`Archive ${project.name}? It closes the project and hides it from the project lists. Its tasks, time and money are kept, and you can restore it.`}>
+                        Archive project
+                      </InlineAction>
+                    )}
                   </div>
                 </div>
               </details>
@@ -359,7 +363,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       )}
       {tab === "tasks" && <TasksTab projectId={id} workstreams={project.workstreams} workstreamId={sp.ws} manage={manage} params={{ ...navParams(sp), tab: "tasks", ws: sp.ws }} />}
       {tab === "members" && <MembersTab projectId={id} members={project.members} manage={manage} />}
-      {tab === "expenses" && <ExpensesTab project={project} month={month} showFinance={showFinance} manage={manage} />}
+      {tab === "expenses" && <ExpensesTab project={project} month={month} showFinance={showFinance} manage={manage} editEntryId={sp.entry} />}
+      {tab === "invoices" && <InvoicesTab projectId={id} showFinance={showFinance} />}
       {PLACEHOLDER_TABS[tab] && <PlaceholderTab tab={tab} />}
     </div>
   );

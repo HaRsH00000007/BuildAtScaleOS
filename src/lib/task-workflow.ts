@@ -17,12 +17,12 @@ const DECISION: Partial<Record<TaskAction, ReviewOutcome>> = { approve: "APPROVE
 
 /** The task's rights for this user: assignee, assigner (incl. project managers and tasks.manage) and reviewer. */
 export async function taskRights(user: CurrentUser, task: { assigneeId: string; assignedById: string; projectId: string; reviewerId: string | null }) {
-  return { isAssignee: task.assigneeId === user.id, isAssigner: await isTaskAssigner(user, task), isReviewer: task.reviewerId === user.id };
+  return { isAssignee: task.assigneeId === user.id, isAssigner: await isTaskAssigner(user, task), isReviewer: task.reviewerId === user.id, hasReviewer: !!task.reviewerId };
 }
 
 /**
  * The one place task status changes happen, shared by My Tasks and the Task Pipeline.
- * Applies the verified My Tasks workflow (timer, auto-approval), then the Ops Tracker fields, a TaskEvent row and the
+ * Applies the verified My Tasks workflow (timer, approval), then the Ops Tracker fields, a TaskEvent row and the
  * review round: Complete opens a new round, a reviewer's decision answers the latest one.
  */
 export async function runTaskAction(user: CurrentUser, taskId: string, action: TaskAction, input: ActionInput = {}) {
@@ -50,20 +50,13 @@ export async function runTaskAction(user: CurrentUser, taskId: string, action: T
         });
       }
     }
-    if (org) {
-      const logged = await tx.timeEntry.aggregate({ where: { taskId: task.id }, _sum: { hours: true } });
-      status = completionStatus(Number(logged._sum.hours ?? 0), {
-        approvalRequired: org.taskApprovalRequired,
-        autoApprove: org.autoApproveTasks,
-        autoApproveMaxHours: Number(org.autoApproveMaxHours),
-      });
-    }
+    if (org) status = completionStatus({ approvalRequired: org.taskApprovalRequired });
     await tx.task.update({
       where: { id: task.id },
       data: {
         status,
         // "Completed" date is when the assignee finished (shown on Pending Approval cards in the demo).
-        completedDate: action === "complete" ? now : action === "revert" || action === "reject" ? null : task.completedDate,
+        completedDate: action === "complete" || (action === "done" && !task.completedDate) ? now : action === "revert" || action === "reject" ? null : task.completedDate,
         startedAt: TIMER_STARTS.includes(action) ? now : TIMER_STOPS.includes(action) ? null : task.startedAt,
         ...(action === "complete" && input.link ? { previewLink: input.link } : {}),
         ...workflowEffects(action, task, status, now, TIME_ZONE),
@@ -79,7 +72,7 @@ export async function runTaskAction(user: CurrentUser, taskId: string, action: T
   });
 }
 
-/** Complete starts the next review round. Auto-approved work is answered at once. */
+/** Complete starts the next review round. Without approval (Settings) the round is answered at once. */
 async function openRound(tx: Prisma.TransactionClient, task: { id: string; previewLink: string | null }, userId: string, now: Date, autoApproved: boolean, input: ActionInput) {
   const last = await tx.reviewRound.findFirst({ where: { taskId: task.id }, orderBy: { round: "desc" }, select: { round: true } });
   await tx.reviewRound.create({
@@ -90,7 +83,7 @@ async function openRound(tx: Prisma.TransactionClient, task: { id: string; previ
       note: input.note,
       submittedById: userId,
       submittedAt: now,
-      ...(autoApproved ? { outcome: "APPROVED" as const, decidedAt: now, feedback: "Approved automatically (short task)" } : {}),
+      ...(autoApproved ? { outcome: "APPROVED" as const, decidedAt: now, feedback: "Approval is switched off in Settings" } : {}),
     },
   });
 }

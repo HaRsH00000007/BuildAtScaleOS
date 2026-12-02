@@ -21,9 +21,9 @@ describe("visibleNav", () => {
 });
 
 describe("pipeline-only sidebar (UI handoff)", () => {
-  it("shows employees Home, Tasks, My performance and Settings, and admins Clients & Projects too", async () => {
+  it("shows everyone Home, Tasks, Clients & Projects (their own projects), My performance and Settings", async () => {
     const { PIPELINE_ONLY_NAV } = await import("./nav");
-    expect(visibleNav(DEFAULT_ROLES.Employee!.permissions, PIPELINE_ONLY_NAV).map((i) => i.label)).toEqual(["Home", "Tasks", "My performance", "Settings"]);
+    expect(visibleNav(DEFAULT_ROLES.Employee!.permissions, PIPELINE_ONLY_NAV).map((i) => i.label)).toEqual(["Home", "Tasks", "Clients & Projects", "My performance", "Settings"]);
     expect(visibleNav(DEFAULT_ROLES.Management!.permissions, PIPELINE_ONLY_NAV).map((i) => i.label)).toEqual(["Home", "Tasks", "Clients & Projects", "My performance", "Settings"]);
   });
 });

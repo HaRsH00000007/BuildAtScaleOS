@@ -19,7 +19,7 @@ function task(o: Partial<ScoreTask> & { finishedAt?: Date | null } = {}): ScoreT
 }
 
 describe("balanced appraisal score (UI handoff)", () => {
-  it("reproduces the handoff's November example: 86.2, Tier 1", () => {
+  it("reproduces the handoff's November example with the Dec 2026 weights: 86.8, Tier 1", () => {
     const late = new Date("2026-11-25T06:00:00Z");
     const tasks = [
       ...Array.from({ length: 8 }, () => task()), // on time
@@ -30,8 +30,9 @@ describe("balanced appraisal score (UI handoff)", () => {
       task({ status: "IN_PROGRESS", finishedAt: null }),
     ].map((t, i) => ({ ...t, revisionCount: i < 3 ? 1 : 0 })); // 3 of 12 done needed revisions
     const s = monthScore(tasks, "2026-11", now, TZ, 4)!;
-    expect(s.parts.map((p) => p.pts)).toEqual([32.3, 28, 11.3, 7.6, 7]);
-    expect(s.score).toBe(86.2);
+    // 32 × 92.3% + 33 × 80% + 15 × 75% + speed + workload + review responsiveness (nothing asked: full 5).
+    expect(s.parts.map((p) => p.pts)).toEqual([29.5, 26.4, 11.3, 7.6, 7, 5]);
+    expect(s.score).toBe(86.8);
     expect(s.tier).toBe("Tier 1");
     expect(s.done).toBe(12);
     expect(s.late).toBe(2);
@@ -47,7 +48,30 @@ describe("balanced appraisal score (UI handoff)", () => {
     const s = monthScore([task({ status: "IN_PROGRESS", finishedAt: null })], "2026-11", now, TZ)!;
     expect(s.parts.find((p) => p.key === "speed")!.pts).toBe(0);
     expect(s.parts.find((p) => p.key === "onTime")!.basis).toBe("Nothing handed in yet");
-    expect(s.score).toBe(7); // workload only
+    expect(s.score).toBe(12); // workload, plus review responsiveness with no reviews asked
+  });
+
+  it("scores review responsiveness on reviews answered within 8 working hours", () => {
+    const t = [task({ status: "IN_PROGRESS", finishedAt: null })];
+    const reviews = [
+      { month: "2026-11", inTime: true },
+      { month: "2026-11", inTime: true },
+      { month: "2026-11", inTime: true },
+      { month: "2026-11", inTime: false },
+      { month: "2026-10", inTime: false }, // another month
+    ];
+    const part = monthScore(t, "2026-11", now, TZ, undefined, reviews)!.parts.find((p) => p.key === "reviews")!;
+    expect(part.pts).toBe(3.8); // 5 × 3/4, rounded
+    expect(part.max).toBe(5);
+    expect(part.basis).toBe("3 of 4 reviews answered within 8 working h");
+  });
+
+  it("uses the assignee's working hours for speed when given", () => {
+    const done = task({ status: "COMPLETED" });
+    const wall = monthScore([done], "2026-11", now, TZ)!.avgHours;
+    const worked = monthScore([{ ...done, assigneeHours: 6 }], "2026-11", now, TZ)!.avgHours;
+    expect(worked).toBe(6);
+    expect(wall).not.toBe(6);
   });
 
   it("clamps speed to 1–8 and takes 1.2 off per task over five", () => {

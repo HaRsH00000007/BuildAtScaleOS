@@ -26,7 +26,8 @@ export const NAV: NavItem[] = [
 export const PIPELINE_ONLY_NAV: NavItem[] = [
   { label: "Home", href: "/home", perm: "ops.view", icon: "home" },
   { label: "Tasks", href: "/ops/pipeline", perm: "ops.view", icon: "tasks", badge: "tasks" },
-  { label: "Clients & Projects", href: "/clients", perm: "clients.manage", icon: "folder", badge: "reports" },
+  // Everyone sees it: admins get clients and reports, others the projects they lead or are a member of.
+  { label: "Clients & Projects", href: "/clients", perm: "ops.view", icon: "folder", badge: "reports" },
   { label: "My performance", href: "/performance", perm: "ops.view", icon: "chart" },
   { label: "Settings", href: "/settings", icon: "settings" },
 ];

@@ -1,15 +1,23 @@
 // Balanced appraisal score (UI handoff: Performance.html, Main.html leaderboard). Pure: callers pass tasks, "now" and
-// the time zone. The handoff's formula:
-//   35 × completion rate + 35 × on-time rate + 15 × first-pass rate
-//   + speed (1 to 8 pts: 10 − average turnaround hours ÷ 15)
-//   + workload (7 pts up to 5 active tasks, minus 1.2 per extra task).
+// the time zone. The handoff's formula (Dec 2026, fair time tracking):
+//   32 × completion rate + 33 × on-time rate + 15 × first-pass rate
+//   + speed (1 to 8 pts: 10 − average turnaround in working hours ÷ 15)
+//   + workload (7 pts up to 5 active tasks, minus 1.2 per extra task)
+//   + review responsiveness (5 × share of reviews answered within 8 working hours; full points with none to answer).
 // Tiers: 85+ Tier 1, 70+ Tier 2, 50+ Tier 3. A month's tasks are the ones due in it (taskMonth), like the pipeline.
+// On time is judged on the 1st submission, so a due date that passes while the work is under review never counts
+// against the assignee.
 import { sheetSla, taskMonth, turnaroundHours, type SheetTask } from "./ops-metrics";
 import type { TaskStatus } from "./tasks";
+import { REVIEW_RESPONSE_HOURS } from "./work-clock";
 
-export type ScoreTask = SheetTask & { assigneeId: string; revisionCount: number };
+/** assigneeHours: working hours the assignee held the task (In Progress + Revisions); wall-clock turnaround if absent. */
+export type ScoreTask = SheetTask & { assigneeId: string; revisionCount: number; assigneeHours?: number | null };
+/** A review someone was asked for, by the month it was sent: answered within 8 working hours or not. Reviews still
+ * waiting count only once they are past 8 working hours. */
+export type ReviewItem = { month: string; inTime: boolean };
 
-export type ScorePart = { key: "completion" | "onTime" | "firstPass" | "speed" | "workload"; name: string; basis: string; pts: number; max: number };
+export type ScorePart = { key: "completion" | "onTime" | "firstPass" | "speed" | "workload" | "reviews"; name: string; basis: string; pts: number; max: number };
 
 export type MonthScore = {
   month: string; // YYYY-MM
@@ -56,7 +64,7 @@ export function workloadPoints(active: number): number {
  * One person's score for one month. Returns null when nothing was due that month. Parts with nothing to measure yet
  * (no finished work) score 0, so the score only rises as work is handed in.
  */
-export function monthScore(tasks: ScoreTask[], month: string, now: Date, timeZone: string, activeNow?: number): MonthScore | null {
+export function monthScore(tasks: ScoreTask[], month: string, now: Date, timeZone: string, activeNow?: number, reviews: ReviewItem[] = []): MonthScore | null {
   const due = tasks.filter((t) => t.status !== "DECLINED" && taskMonth(t, timeZone) === month);
   if (!due.length) return null;
   const done = due.filter((t) => t.status === "COMPLETED");
@@ -68,7 +76,9 @@ export function monthScore(tasks: ScoreTask[], month: string, now: Date, timeZon
     else if (sla === "LATE") late++;
   }
   const firstPass = done.filter((t) => t.revisionCount === 0).length;
-  const hours = done.map((t) => turnaroundHours(t)).filter((h): h is number => h != null);
+  const hours = done.map((t) => (t.assigneeHours !== undefined ? t.assigneeHours : turnaroundHours(t))).filter((h): h is number => h != null);
+  const asked = reviews.filter((r) => r.month === month);
+  const inTime = asked.filter((r) => r.inTime).length;
   const avgHours = hours.length ? hours.reduce((a, b) => a + b, 0) / hours.length : null;
   // The live month counts what is on the person's desk today; a past month counts what is still open from it.
   const active = activeNow ?? due.filter((t) => ACTIVE_STATUSES.includes(t.status)).length;
@@ -77,13 +87,13 @@ export function monthScore(tasks: ScoreTask[], month: string, now: Date, timeZon
   const onTimeRate = pct(onTime, onTime + late);
   const firstPassRate = pct(firstPass, done.length);
   const parts: ScorePart[] = [
-    { key: "completion", name: "Completion", basis: `${done.length} of ${plural(due.length, "task")} done`, pts: 0.35 * (completionRate ?? 0), max: 35 },
+    { key: "completion", name: "Completion", basis: `${done.length} of ${plural(due.length, "task")} done`, pts: 0.32 * (completionRate ?? 0), max: 32 },
     {
       key: "onTime",
       name: "On-time delivery",
       basis: onTimeRate == null ? "Nothing handed in yet" : `${Math.round(onTimeRate)}% on time`,
-      pts: 0.35 * (onTimeRate ?? 0),
-      max: 35,
+      pts: 0.33 * (onTimeRate ?? 0),
+      max: 33,
     },
     {
       key: "firstPass",
@@ -92,8 +102,15 @@ export function monthScore(tasks: ScoreTask[], month: string, now: Date, timeZon
       pts: 0.15 * (firstPassRate ?? 0),
       max: 15,
     },
-    { key: "speed", name: "Speed", basis: avgHours == null ? "No approved work yet" : `${Math.round(avgHours)} h average turnaround`, pts: speedPoints(avgHours), max: 8 },
+    { key: "speed", name: "Speed", basis: avgHours == null ? "No approved work yet" : `${Math.round(avgHours)} working h average turnaround`, pts: speedPoints(avgHours), max: 8 },
     { key: "workload", name: "Workload", basis: plural(active, "active task"), pts: workloadPoints(active), max: 7 },
+    {
+      key: "reviews",
+      name: "Review responsiveness",
+      basis: asked.length ? `${inTime} of ${plural(asked.length, "review")} answered within ${REVIEW_RESPONSE_HOURS} working h` : "No reviews asked of you",
+      pts: asked.length ? (5 * inTime) / asked.length : 5,
+      max: 5,
+    },
   ].map((p) => ({ ...p, pts: round1(p.pts) })) as ScorePart[];
   const score = round1(parts.reduce((a, p) => a + p.pts, 0));
   return {

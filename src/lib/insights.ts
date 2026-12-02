@@ -4,6 +4,7 @@
 import { dateDay, dayIn, sheetSla, stageDurations, taskMonth, totalReviewWaitHours, type SheetTask } from "./ops-metrics";
 import { ACTIVE_STATUSES, WORKLOAD_FREE_TASKS } from "./performance";
 import type { TaskStatus } from "./tasks";
+import { taskSpan, type WorkCalendar } from "./work-clock";
 
 export type InsightEvent = { createdAt: Date; fromStatus: TaskStatus | null; toStatus: TaskStatus | null };
 export type InsightTask = SheetTask & {
@@ -16,6 +17,8 @@ export type InsightTask = SheetTask & {
   clientName: string;
   revisionCount: number;
   events: InsightEvent[];
+  reviewerId?: string | null;
+  assignedById?: string;
 };
 
 export const BACKLOG_STAGES: TaskStatus[] = ["PIPELINE", "IN_PROGRESS", "PENDING_APPROVAL", "CLIENT_REVIEW", "REJECTED", "ON_HOLD"];
@@ -23,7 +26,11 @@ export const REVIEW_WAIT_TARGET_HOURS = 8;
 const OPEN = (s: TaskStatus) => s !== "COMPLETED" && s !== "DECLINED";
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 
-export function insights(tasks: InsightTask[], month: string | "all", now: Date, timeZone: string, people: { id: string; name: string }[]) {
+/** With a work calendar, review wait and stage times are working hours (reviewer's clock under review, the assignee's
+ * in progress and revisions), and stage days are working days of the standard length. */
+export function insights(tasks: InsightTask[], month: string | "all", now: Date, timeZone: string, people: { id: string; name: string }[], cal?: WorkCalendar) {
+  const spanOf = (t: InsightTask) => (cal ? taskSpan(cal, { assigneeId: t.assigneeId, reviewerId: t.reviewerId ?? null, assignedById: t.assignedById ?? t.assigneeId }) : undefined);
+  const dayHours = cal ? (cal.standard.end - cal.standard.start) / 60 : 24;
   const live = tasks.filter((t) => t.status !== "DECLINED");
   const inMonth = live.filter((t) => month === "all" || taskMonth(t, timeZone) === month);
   const today = dayIn(now, timeZone);
@@ -31,7 +38,7 @@ export function insights(tasks: InsightTask[], month: string | "all", now: Date,
   const open = live.filter((t) => OPEN(t.status));
   const inProgress = open.filter((t) => t.status === "IN_PROGRESS").length;
 
-  const waits = inMonth.map((t) => totalReviewWaitHours(t.events, now)).filter((h): h is number => h != null);
+  const waits = inMonth.map((t) => totalReviewWaitHours(t.events, now, spanOf(t))).filter((h): h is number => h != null);
   const avgReviewWait = waits.length ? waits.reduce((a, b) => a + b, 0) / waits.length : null;
 
   const handedIn = inMonth.filter((t) => t.firstSubmittedDate || t.completedDate);
@@ -53,11 +60,11 @@ export function insights(tasks: InsightTask[], month: string | "all", now: Date,
   const closed = live.filter((t) => t.status === "COMPLETED" && t.completedDate && (month === "all" || dayIn(t.completedDate, timeZone).slice(0, 7) === month));
   const sums = new Map<TaskStatus, { hours: number; n: number }>();
   for (const t of closed)
-    for (const s of stageDurations(t, t.events, now)) {
+    for (const s of stageDurations(t, t.events, now, spanOf(t))) {
       const cur = sums.get(s.status) ?? { hours: 0, n: 0 };
       sums.set(s.status, { hours: cur.hours + s.hours, n: cur.n + 1 });
     }
-  const stageDays = BACKLOG_STAGES.filter((s) => sums.has(s)).map((s) => ({ status: s, days: sums.get(s)!.hours / sums.get(s)!.n / 24 }));
+  const stageDays = BACKLOG_STAGES.filter((s) => sums.has(s)).map((s) => ({ status: s, days: sums.get(s)!.hours / sums.get(s)!.n / dayHours }));
   const slowest = stageDays.reduce<(typeof stageDays)[number] | null>((m, s) => (!m || s.days > m.days ? s : m), null);
 
   const oldest = [...open]

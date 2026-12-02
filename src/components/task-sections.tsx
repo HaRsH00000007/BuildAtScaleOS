@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
-import { formatSpan, PIPELINE_STATUS_LABEL } from "@/lib/ops-metrics";
+import { PIPELINE_STATUS_LABEL } from "@/lib/ops-metrics";
 import { TIME_ZONE } from "@/lib/org";
 import { longestStage, type TaskDetail } from "@/lib/task-detail";
 import type { TaskStatus } from "@/lib/tasks";
+import { formatWorkHours } from "@/lib/work-clock";
 import { cx } from "./ui";
 
 // Sections of the task panel and task page, after the UI handoff's side panel (Tasks.html).
@@ -19,7 +20,7 @@ const STAGE_SHADE: Record<TaskStatus, string> = {
 };
 
 export const when = (d: Date) => d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: TIME_ZONE });
-const hours = (h: number) => `${h.toFixed(1)} h`;
+const hours = (h: number | null) => formatWorkHours(h);
 
 export function PanelSection({ title, aside, children, tint }: { title?: ReactNode; aside?: ReactNode; children: ReactNode; tint?: boolean }) {
   return (
@@ -43,16 +44,17 @@ export function StageBar({ stages }: { stages: TaskDetail["stages"] }) {
     <>
       <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full">
         {stages.map((s) => (
-          <span key={s.status} title={`${PIPELINE_STATUS_LABEL[s.status]} ${formatSpan(s.hours)}`} className={cx("h-full first:rounded-l-full last:rounded-r-full", STAGE_SHADE[s.status])} style={{ width: `${Math.max(2, (s.hours / total) * 100)}%` }} />
+          <span key={s.status} title={`${PIPELINE_STATUS_LABEL[s.status]} ${formatWorkHours(s.hours)}`} className={cx("h-full first:rounded-l-full last:rounded-r-full", STAGE_SHADE[s.status])} style={{ width: `${Math.max(2, (s.hours / total) * 100)}%` }} />
         ))}
       </div>
       <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted">
         {stages.map((s) => (
           <span key={s.status}>
-            {PIPELINE_STATUS_LABEL[s.status]} {formatSpan(s.hours)}
+            {PIPELINE_STATUS_LABEL[s.status]} {formatWorkHours(s.hours)}
           </span>
         ))}
       </div>
+      <p className="mt-2 text-xs text-muted">Working hours only. In Progress and Revisions run on the assignee&apos;s clock, Under Review on the reviewer&apos;s; client time and blocked time count for nobody.</p>
     </>
   );
 }
@@ -73,7 +75,7 @@ export function ReviewRounds({ rounds, now }: { rounds: TaskDetail["rounds"]; no
   return (
     <ol className="space-y-4">
       {[...rounds].reverse().map((r) => {
-        const waited = ((r.decidedAt ?? now).getTime() - r.submittedAt.getTime()) / 3_600_000;
+        void now;
         const o = r.outcome ? OUTCOME[r.outcome] : null;
         return (
           <li key={r.id} className="flex gap-3 text-sm">
@@ -107,7 +109,7 @@ export function ReviewRounds({ rounds, now }: { rounds: TaskDetail["rounds"]; no
             </div>
             <div className="shrink-0 text-right text-xs">
               <div className={cx("font-semibold", o?.tone ?? "text-muted")}>{o?.label ?? "Waiting"}</div>
-              <div className="text-muted">{waited.toFixed(1)} h wait</div>
+              <div className="text-muted">{formatWorkHours(r.waitHours)} wait</div>
             </div>
           </li>
         );
@@ -116,7 +118,7 @@ export function ReviewRounds({ rounds, now }: { rounds: TaskDetail["rounds"]; no
   );
 }
 
-/** Turnaround so far · Net of review wait · First pass. */
+/** Assignee's time · Reviewer's time · First pass, in working hours. */
 export function DeliveryTrio({ kpis }: { kpis: TaskDetail["kpis"] }) {
   const item = (value: ReactNode, label: string) => (
     <div>
@@ -126,8 +128,8 @@ export function DeliveryTrio({ kpis }: { kpis: TaskDetail["kpis"] }) {
   );
   return (
     <div className="grid grid-cols-3 gap-3">
-      {item(hours(kpis.turnaround), "Turnaround so far")}
-      {item(hours(kpis.netOfReview), "Net of review wait")}
+      {item(hours(kpis.assigneeHours), "Assignee's time (working h)")}
+      {item(hours(kpis.reviewerHours), "Reviewer's time (working h)")}
       {item(kpis.firstPass == null ? "—" : kpis.firstPass ? "Yes" : "No", "First pass")}
     </div>
   );

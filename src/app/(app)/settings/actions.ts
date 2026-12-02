@@ -8,12 +8,13 @@ import { assertPermission, AuthorizationError, getCurrentUser } from "@/lib/auth
 import { db } from "@/lib/db";
 import { formObject, fromZod, toActionError, type ActionState } from "@/lib/actions";
 import { sanitizePermissions } from "@/lib/permissions";
+import { cleanName, matchName } from "@/lib/list-names";
+import { PRIORITIES, PRIORITY_LABEL } from "@/lib/ops-metrics";
+import { PRIORITY_NAME_MAX } from "@/lib/priority-labels";
 
 const orgSchema = z.object({
   name: z.string({ required_error: "Name is required" }).min(2, "At least 2 characters").max(80),
   taskApprovalRequired: z.enum(["on"]).optional(),
-  autoApproveTasks: z.enum(["on"]).optional(),
-  autoApproveMaxHours: z.coerce.number({ invalid_type_error: "Enter hours" }).min(0, "0 or more").max(100, "At most 100"),
 });
 
 export async function saveOrgSettings(_: ActionState, formData: FormData): Promise<ActionState> {
@@ -24,8 +25,7 @@ export async function saveOrgSettings(_: ActionState, formData: FormData): Promi
     const data = {
       name: parsed.data.name,
       taskApprovalRequired: parsed.data.taskApprovalRequired === "on",
-      autoApproveTasks: parsed.data.autoApproveTasks === "on",
-      autoApproveMaxHours: parsed.data.autoApproveMaxHours,
+      autoApproveTasks: false, // removed (review feedback): every submission waits for its reviewer
     };
     await db.orgSettings.upsert({ where: { id: "org" }, create: { id: "org", ...data }, update: data });
   } catch (err) {
@@ -147,4 +147,67 @@ export async function addBlockerReason(formData: FormData) {
 export async function deleteBlockerReason(formData: FormData) {
   await assertPermission("people.manage");
   await saveListItem(() => db.blockerType.delete({ where: { id: String(formData.get("id")) } }));
+}
+
+// ── Review feedback (Nov 2026): Manage priorities and the Departments section ─────────────────────────────────────
+
+/** Names for the four priority levels. Empty = the default name; names must differ from each other. */
+export async function savePriorityLabels(_: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    await assertPermission("people.manage");
+    const labels: Record<string, string> = {};
+    const fieldErrors: Record<string, string[]> = {};
+    const seen = new Map<string, string>();
+    for (const p of PRIORITIES) {
+      const raw = String(formData.get(`label_${p}`) ?? "").trim().replace(/\s+/g, " ");
+      const name = raw || PRIORITY_LABEL[p];
+      if (name.length > PRIORITY_NAME_MAX) fieldErrors[`label_${p}`] = [`Keep it under ${PRIORITY_NAME_MAX} characters`];
+      const key = name.toLowerCase();
+      if (seen.has(key)) fieldErrors[`label_${p}`] = ["Two levels cannot have the same name"];
+      seen.set(key, p);
+      labels[p] = name;
+    }
+    if (Object.keys(fieldErrors).length) return { error: "Please fix the highlighted fields.", fieldErrors };
+    await db.orgSettings.upsert({ where: { id: "org" }, create: { id: "org", priorityLabels: labels }, update: { priorityLabels: labels } });
+  } catch (err) {
+    return toActionError(err);
+  }
+  revalidatePath("/", "layout");
+  redirect("/settings?tab=lists");
+}
+
+const DEPARTMENT_NAME_MAX = 80;
+
+/** Add (no id) or edit a department: name, managers and designations (Harmony's Add Department, trimmed down). */
+export async function saveDepartment(id: string | null, _: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    await assertPermission("people.manage");
+    const name = cleanName(String(formData.get("name") ?? ""), DEPARTMENT_NAME_MAX);
+    if (!name) return { error: "Please fix the highlighted fields.", fieldErrors: { name: [`Names need 2 to ${DEPARTMENT_NAME_MAX} characters`] } };
+    const clash = matchName(await db.department.findMany({ where: id ? { id: { not: id } } : {}, select: { id: true, name: true } }), name);
+    if (clash) return { error: "Please fix the highlighted fields.", fieldErrors: { name: [`${clash.name} already exists`] } };
+    const managerIds = [...new Set(formData.getAll("managerIds").map(String).filter(Boolean))];
+    const managers = (await db.user.findMany({ where: { id: { in: managerIds }, status: "ACTIVE" }, select: { id: true } })).map((u) => u.id);
+    const designations: string[] = [];
+    for (const raw of formData.getAll("designations").map(String)) {
+      const d = cleanName(raw, 80);
+      if (d && !matchName(designations.map((n) => ({ name: n })), d)) designations.push(d);
+    }
+    const data = { name, designations, managers: { deleteMany: {}, create: managers.map((userId) => ({ userId })) } };
+    if (id) await db.department.update({ where: { id }, data });
+    else await db.department.create({ data: { name, designations, managers: { create: managers.map((userId) => ({ userId })) } } });
+  } catch (err) {
+    return toActionError(err);
+  }
+  revalidatePath("/settings");
+  revalidatePath("/departments");
+  redirect("/settings?tab=departments");
+}
+
+export async function deleteDepartmentFromSettings(formData: FormData) {
+  await assertPermission("people.manage");
+  // Members keep working without a department; the department's task types are removed from tasks.
+  await db.department.delete({ where: { id: String(formData.get("id")) } });
+  revalidatePath("/settings");
+  revalidatePath("/departments");
 }

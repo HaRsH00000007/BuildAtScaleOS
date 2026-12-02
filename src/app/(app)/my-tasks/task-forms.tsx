@@ -6,12 +6,15 @@ import { useFormStatus } from "react-dom";
 import { ActionForm, Field, SubmitButton } from "@/components/forms";
 import { buttonClass, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
-import { formatTimeSlot, PRIORITIES, PRIORITY_LABEL, TIME_SLOTS } from "@/lib/ops-metrics";
+import { NEW_OPTION } from "@/lib/list-names";
+import { formatTimeSlot, PRIORITIES, PRIORITY_LABEL, TIME_SLOTS, type Priority } from "@/lib/ops-metrics";
 import { logTime } from "./actions";
 
 // The UI handoff's New task form (NewTask.html): title; project with its client shown; assignee and reviewer (the
 // project lead by default); due date; task type; priority pills; asset format; more options for notes, blocker and
 // hiding the task from the client report; "Create another". The same form edits a task.
+// Review feedback (Nov 2026): anyone can be the assignee or reviewer (they are added to the project), the asset format
+// list ends with "+ Add new format…", and the estimate takes any number of hours (0.3 used to block the form silently).
 
 type ProjectOption = { id: string; name: string; clients: string[]; leadId: string | null; members: { id: string; name: string }[] };
 type TaskTypeOption = { id: string; name: string; department: string };
@@ -50,7 +53,14 @@ export function TaskForm({
   cancelHref,
 }: {
   action: (s: ActionState, f: FormData) => Promise<ActionState>;
-  options: { projects: ProjectOption[]; taskTypes: TaskTypeOption[]; assetFormats: string[]; blockerTypes: { id: string; name: string }[] };
+  options: {
+    projects: ProjectOption[];
+    taskTypes: TaskTypeOption[];
+    assetFormats: string[];
+    blockerTypes: { id: string; name: string }[];
+    people: { id: string; name: string }[];
+    priorityLabels?: Record<Priority, string>;
+  };
   task?: TaskValues;
   defaultProjectId?: string;
   currentUserId: string;
@@ -59,15 +69,20 @@ export function TaskForm({
   /** With a cancel link the form shows the popup footer (Create another · Cancel · Create task). */
   cancelHref?: string;
 }) {
-  const { projects } = options;
+  const { projects, people } = options;
+  const priorityLabel = options.priorityLabels ?? PRIORITY_LABEL;
   const [projectId, setProjectId] = useState(task?.projectId ?? (projects.some((p) => p.id === defaultProjectId) ? defaultProjectId! : (projects[0]?.id ?? "")));
   const project = useMemo(() => projects.find((p) => p.id === projectId), [projects, projectId]);
-  const members = project?.members ?? [];
-  const [assigneeId, setAssigneeId] = useState(task?.assigneeId ?? (members.some((m) => m.id === currentUserId) ? currentUserId : (members[0]?.id ?? "")));
+  const memberIds = useMemo(() => new Set(project?.members.map((m) => m.id) ?? []), [project]);
+  // Project members first, then everyone else (assigning someone adds them to the project).
+  const assignable = useMemo(() => [...people.filter((p) => memberIds.has(p.id)), ...people.filter((p) => !memberIds.has(p.id))], [people, memberIds]);
+  const [assigneeId, setAssigneeId] = useState(task?.assigneeId ?? (people.some((m) => m.id === currentUserId) ? currentUserId : (assignable[0]?.id ?? "")));
+  const [assetFormat, setAssetFormat] = useState(task?.assetFormat ?? "");
   const [priority, setPriority] = useState(task?.priority ?? "NORMAL");
   const defaultReviewer = (p: ProjectOption | undefined, assignee: string) => (p?.leadId && p.leadId !== assignee ? p.leadId : "");
   const [reviewerId, setReviewerId] = useState(task ? (task.reviewerId ?? "") : defaultReviewer(project, assigneeId));
   const leadName = project?.members.find((m) => m.id === project.leadId)?.name;
+  const tag = (id: string) => (id === currentUserId ? " (me)" : memberIds.has(id) ? "" : " · not on this project yet");
 
   return (
     <ActionForm action={action} className={cx(!cancelHref && "max-w-3xl rounded-2xl border border-line bg-surface p-6")}>
@@ -87,10 +102,9 @@ export function TaskForm({
                   value={projectId}
                   onChange={(e) => {
                     const next = projects.find((p) => p.id === e.target.value);
-                    const nextAssignee = next?.members.some((m) => m.id === assigneeId) ? assigneeId : (next?.members[0]?.id ?? "");
                     setProjectId(e.target.value);
-                    setAssigneeId(nextAssignee);
-                    setReviewerId(defaultReviewer(next, nextAssignee));
+                    // Keep the assignee; the reviewer follows the new project's lead unless someone was picked.
+                    if (!reviewerId || reviewerId === project?.leadId) setReviewerId(defaultReviewer(next, assigneeId));
                   }}
                   className="input"
                 >
@@ -123,10 +137,10 @@ export function TaskForm({
                   }}
                   className="input"
                 >
-                  {members.map((m) => (
+                  {assignable.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.name}
-                      {m.id === currentUserId ? " (me)" : ""}
+                      {tag(m.id)}
                     </option>
                   ))}
                 </select>
@@ -134,12 +148,12 @@ export function TaskForm({
               <Field label="Reviewer" name="reviewerId" error={err.reviewerId}>
                 <select id="reviewerId" name="reviewerId" value={reviewerId} onChange={(e) => setReviewerId(e.target.value)} className="input">
                   <option value="">No reviewer (whoever assigned it approves)</option>
-                  {members
+                  {assignable
                     .filter((m) => m.id !== assigneeId)
                     .map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.name}
-                        {m.id === project?.leadId ? " (project lead)" : ""}
+                        {m.id === project?.leadId ? " (project lead)" : tag(m.id)}
                       </option>
                     ))}
                 </select>
@@ -184,7 +198,7 @@ export function TaskForm({
                     onClick={() => setPriority(p)}
                     className={cx("h-10 rounded-full border px-4 text-sm", priority === p ? "border-ink bg-ink text-on-dark" : "border-line text-ink hover:border-ink")}
                   >
-                    {PRIORITY_LABEL[p]}
+                    {priorityLabel[p]}
                   </button>
                 ))}
               </div>
@@ -192,17 +206,27 @@ export function TaskForm({
 
             <div className="grid gap-4 sm:grid-cols-[1fr_160px]">
               <Field label="Asset format" name="assetFormat" error={err.assetFormat}>
-                <select id="assetFormat" name="assetFormat" defaultValue={task?.assetFormat ?? ""} className="input">
+                <select id="assetFormat" name="assetFormat" value={assetFormat} onChange={(e) => setAssetFormat(e.target.value)} className="input">
                   <option value="">None</option>
+                  {/* A format no longer on the list stays selectable on the task that has it. */}
+                  {assetFormat && assetFormat !== NEW_OPTION && !options.assetFormats.includes(assetFormat) && <option value={assetFormat}>{assetFormat}</option>}
                   {options.assetFormats.map((a) => (
                     <option key={a} value={a}>
                       {a}
                     </option>
                   ))}
+                  <option value={NEW_OPTION}>+ Add new format…</option>
                 </select>
+                {assetFormat === NEW_OPTION && (
+                  <>
+                    <input name="newAssetFormat" aria-label="New asset format" placeholder="e.g. 4:5 Feed Post" maxLength={60} className="input mt-2" required autoFocus />
+                    {err.newAssetFormat?.[0] && <p className="mt-1 text-xs text-bad">{err.newAssetFormat[0]}</p>}
+                    <p className="mt-1 text-xs text-muted">Added to the list for everyone. If it already exists, the existing one is used.</p>
+                  </>
+                )}
               </Field>
               <Field label="Estimate (h)" name="estimatedHours" error={err.estimatedHours}>
-                <input id="estimatedHours" name="estimatedHours" type="number" min={0} step={0.25} defaultValue={task?.estimatedHours} className="input" />
+                <input id="estimatedHours" name="estimatedHours" type="number" inputMode="decimal" min={0} step="any" defaultValue={task?.estimatedHours} className="input" />
               </Field>
             </div>
 

@@ -1,11 +1,12 @@
 "use client";
 
-import { useActionState, type ReactNode } from "react";
+import { useActionState, useEffect, useRef, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import { buttonClass, type ButtonVariant } from "./ui";
 import type { ActionState } from "@/lib/actions";
 
-/** Form bound to a server action returning ActionState; shows the form-level error. */
+/** Form bound to a server action returning ActionState; shows the form-level error and scrolls it into view (in a long
+ * popup the submit button is far below the top, so an error up there used to go unseen). */
 export function ActionForm({
   action,
   children,
@@ -16,10 +17,14 @@ export function ActionForm({
   className?: string;
 }) {
   const [state, formAction] = useActionState(action, {});
+  const alertRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (state.error) alertRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [state]);
   return (
     <form action={formAction} className={className}>
       {state.error && (
-        <div role="alert" className="mb-3 rounded-[10px] bg-bad-tint px-3 py-2 text-sm text-bad">
+        <div ref={alertRef} role="alert" className="mb-3 rounded-[10px] bg-bad-tint px-3 py-2 text-sm text-bad">
           {state.error}
         </div>
       )}

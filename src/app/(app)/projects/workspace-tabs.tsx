@@ -12,13 +12,15 @@ import { projectHealth, STATUS_COLOR, statusBreakdown } from "@/lib/project-heal
 import type { ProjectStatus } from "@/lib/ops-portfolio";
 import { withParams } from "@/lib/url";
 import { AutoSubmitSelect } from "../ops/pipeline/pipeline-forms";
-import { addMember, deleteFinanceEntry, removeMember } from "./actions";
+import { addMember, deleteFinanceEntry, deleteProjectFile, removeMember } from "./actions";
 import { setTaskWorkstream } from "./workspace-actions";
-import { FinanceEntryForm } from "./workspace-forms";
+import { FinanceEntryForm, InvoiceUploadForm, ProjectValueForm } from "./workspace-forms";
 
-// Workspace tabs (Harmony order): Overview, Tasks, Files, Members, Deliverables, Expenses, Notes, Discussion, Invoices.
-// Overview, Tasks, Members and Expenses work on real data; the other five are not part of BuildAtScaleOS yet and say so.
-export const TABS = ["overview", "tasks", "files", "members", "deliverables", "expenses", "notes", "discussion", "invoices"] as const;
+// Workspace tabs (Harmony order): Overview, Tasks, Files, Members, Deliverables, Expenses, Notes, Invoices.
+// Overview, Tasks, Members, Expenses and Invoices work on real data; Files, Deliverables and Notes are not part of
+// BuildAtScaleOS yet and say so. Review feedback (Nov 2026): Discussion was removed (the team talks in WhatsApp groups,
+// and a second place for messages gets missed); Invoices keeps uploaded copies of the invoices sent to the client.
+export const TABS = ["overview", "tasks", "files", "members", "deliverables", "expenses", "notes", "invoices"] as const;
 export type Tab = (typeof TABS)[number];
 export const TAB_LABEL: Record<Tab, string> = {
   overview: "Overview",
@@ -28,15 +30,12 @@ export const TAB_LABEL: Record<Tab, string> = {
   deliverables: "Deliverables",
   expenses: "Expenses",
   notes: "Notes",
-  discussion: "Discussion",
   invoices: "Invoices",
 };
 export const PLACEHOLDER_TABS: Partial<Record<Tab, string>> = {
   files: "Share files and folders with the project team.",
   deliverables: "Track what you promised the client, with due dates and approvals.",
   notes: "Keep project notes and checklists everyone on the project can see.",
-  discussion: "Talk about the project in one thread instead of scattered chats.",
-  invoices: "Raise invoices against the project and see booked, billed and left to bill.",
 };
 
 const OPEN: Prisma.EnumTaskStatusFilter = { notIn: ["COMPLETED", "DECLINED"] };
@@ -269,7 +268,19 @@ export async function MembersTab({ projectId, members, manage }: { projectId: st
   );
 }
 
-export async function ExpensesTab({ project, month, showFinance, manage }: { project: { id: string; billingType: BillingType }; month: string; showFinance: boolean; manage: boolean }) {
+export async function ExpensesTab({
+  project,
+  month,
+  showFinance,
+  manage,
+  editEntryId,
+}: {
+  project: { id: string; billingType: BillingType; value: { toString(): string } };
+  month: string;
+  showFinance: boolean;
+  manage: boolean;
+  editEntryId?: string;
+}) {
   if (!showFinance) return <EmptyState title="Project finances are private">Only the project&apos;s managers and operations managers can see income and expenses.</EmptyState>;
   const scoped = isMonthScoped(project.billingType);
   const { start, end } = monthRange(month);
@@ -280,8 +291,14 @@ export async function ExpensesTab({ project, month, showFinance, manage }: { pro
   });
   const total = (kind: string) => entries.filter((e) => e.kind === kind).reduce((s, e) => s + Number(e.amount), 0);
   const today = todayUtc().toISOString().slice(0, 10);
+  const here = (o: Record<string, string | undefined>) => withParams(`/projects/${project.id}`, { tab: "expenses", month }, o);
   return (
     <Card title={`Income and expenses · ${scoped ? monthLabel(month) : "whole project"}`}>
+      {manage && (
+        <div className="mb-4 border-b border-line-soft pb-4">
+          <ProjectValueForm projectId={project.id} value={String(Number(project.value.toString()))} label={project.billingType === "RETAINER" ? "Value per month (₹)" : "Project value (₹)"} />
+        </div>
+      )}
       <div className="grid grid-cols-3 gap-3">
         <Stat label="Other income" value={formatINR(total("OTHER_INCOME"))} />
         <Stat label="Direct expenses" value={formatINR(total("DIRECT_EXPENSE"))} />
@@ -303,7 +320,20 @@ export async function ExpensesTab({ project, month, showFinance, manage }: { pro
               </tr>
             </thead>
             <tbody className="divide-y divide-cream-200">
-              {entries.map((e) => (
+              {entries.map((e) =>
+                manage && editEntryId === e.id ? (
+                  <tr key={e.id}>
+                    <td colSpan={6} className="py-2">
+                      <FinanceEntryForm
+                        projectId={project.id}
+                        defaultDate={today}
+                        month={month}
+                        cancelHref={here({ entry: undefined })}
+                        entry={{ id: e.id, kind: e.kind, date: e.date.toISOString().slice(0, 10), description: e.description, amount: String(Number(e.amount)) }}
+                      />
+                    </td>
+                  </tr>
+                ) : (
                 <tr key={e.id}>
                   <td className="py-2 pr-3 whitespace-nowrap">{formatDate(e.date)}</td>
                   <td className="pr-3">
@@ -314,19 +344,84 @@ export async function ExpensesTab({ project, month, showFinance, manage }: { pro
                   <td className={cx("pr-3 text-right font-bold tabular-nums", e.kind === "OTHER_INCOME" ? "text-emerald-700" : "text-ink")}>{formatINR(Number(e.amount))}</td>
                   {manage && (
                     <td className="text-right">
-                      <InlineAction action={deleteFinanceEntry} hidden={{ id: e.id }} variant="ghost" confirm="Remove this entry?">
-                        Remove
-                      </InlineAction>
+                      <span className="inline-flex items-center gap-1">
+                        <Link href={here({ entry: e.id })} scroll={false} className="px-2 text-[13px] text-ink underline underline-offset-2">
+                          Edit
+                        </Link>
+                        <InlineAction action={deleteFinanceEntry} hidden={{ id: e.id }} variant="ghost" confirm="Remove this entry?">
+                          Remove
+                        </InlineAction>
+                      </span>
                     </td>
                   )}
                 </tr>
-              ))}
+                ),
+              )}
             </tbody>
           </table>
         </div>
       )}
       {scoped && <p className="mt-2 text-xs text-slate-500">Retainer: entries are shown for the month picked above.</p>}
       {manage && <FinanceEntryForm projectId={project.id} defaultDate={today} />}
+    </Card>
+  );
+}
+
+const fileSize = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+
+/** Invoices tab: copies of the invoices sent to the client, uploaded by its managers or the finance team, to keep and
+ * track. Raising invoices stays outside BuildAtScaleOS. */
+export async function InvoicesTab({ projectId, showFinance }: { projectId: string; showFinance: boolean }) {
+  if (!showFinance) return <EmptyState title="Invoices are private">Only the project&apos;s managers and the finance team can see its invoices.</EmptyState>;
+  const files = await db.projectFile.findMany({
+    where: { projectId, kind: "INVOICE" },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, name: true, size: true, note: true, createdAt: true, uploadedBy: { select: { name: true } } },
+  });
+  return (
+    <Card title="Invoices">
+      <p className="-mt-1 mb-3 text-[13px] text-muted">Invoices go to the client directly. Upload a copy of each one here so they are kept with the project and easy to find.</p>
+      {files.length === 0 ? (
+        <p className="text-sm text-muted">No invoices uploaded yet.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-sm">
+            <thead className="border-b border-line text-left text-xs text-muted">
+              <tr>
+                <th className="py-2 pr-3 font-medium">File</th>
+                <th className="pr-3 font-medium">Note</th>
+                <th className="pr-3 font-medium">Uploaded</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line-soft">
+              {files.map((f) => (
+                <tr key={f.id}>
+                  <td className="py-2 pr-3">
+                    <a href={`/projects/${projectId}/files/${f.id}`} target="_blank" rel="noopener" className="font-medium text-ink underline underline-offset-2">
+                      {f.name}
+                    </a>
+                    <div className="text-xs text-muted">{fileSize(f.size)}</div>
+                  </td>
+                  <td className="pr-3 text-ink">{f.note ?? "—"}</td>
+                  <td className="pr-3 whitespace-nowrap text-muted">
+                    {formatDate(f.createdAt)} · {f.uploadedBy.name}
+                  </td>
+                  <td className="text-right whitespace-nowrap">
+                    <a href={`/projects/${projectId}/files/${f.id}?download=1`} className="px-2 text-[13px] text-ink underline underline-offset-2">
+                      Download
+                    </a>
+                    <InlineAction action={deleteProjectFile} hidden={{ id: f.id }} variant="ghost" confirm={`Remove ${f.name}?`}>
+                      Remove
+                    </InlineAction>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <InvoiceUploadForm projectId={projectId} />
     </Card>
   );
 }

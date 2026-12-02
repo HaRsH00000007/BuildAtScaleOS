@@ -1,0 +1,21 @@
+# Secrets and local environment
+.env
+.env.*
+
+# VCS, dependencies and build output (rebuilt inside the image)
+.git
+node_modules
+.next
+.next-test
+.pgdata
+coverage
+tsconfig.tsbuildinfo
+
+# Documents, handoff archives and media
+docs
+*.zip
+*.pdf
+*.mp4
+
+# Local-only helper scripts
+scripts/dev

@@ -8,7 +8,7 @@
 import { projectProgress, type ProjectStatus } from "./ops-portfolio";
 import type { TaskStatus } from "./tasks";
 
-export type HealthLabel = "On track" | "At risk" | "Off track" | "Overdue" | "No tasks yet" | "Completed" | "On hold" | "Cancelled";
+export type HealthLabel = "On track" | "At risk" | "Off track" | "Overdue" | "No tasks yet" | "Completed" | "On hold" | "Cancelled" | "Archived";
 export type HealthTone = "green" | "amber" | "red" | "slate";
 
 export interface Health {
@@ -44,6 +44,7 @@ export function projectHealth(input: {
   if (input.status === "COMPLETED") return { ...base, label: "Completed", tone: "green" };
   if (input.status === "ON_HOLD") return { ...base, label: "On hold", tone: "slate" };
   if (input.status === "CANCELLED") return { ...base, label: "Cancelled", tone: "slate" };
+  if (input.status === "ARCHIVED") return { ...base, label: "Archived", tone: "slate" };
   if (p.total === 0) return { ...base, label: "No tasks yet", tone: "slate" };
   if (p.completed === p.total) return { ...base, label: "On track", tone: "green" };
   // The target date is a calendar day: overdue from the day after it.
