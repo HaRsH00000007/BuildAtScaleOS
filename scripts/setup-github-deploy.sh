@@ -23,7 +23,7 @@ gcloud iam workload-identity-pools providers create-oidc buildatscale --project=
 gcloud iam service-accounts add-iam-policy-binding $SA --project=$P --role=roles/iam.workloadIdentityUser \
   --member="principalSet://iam.googleapis.com/projects/$N/locations/global/workloadIdentityPools/github/attribute.repository/$REPO"
 
-for role in roles/cloudbuild.builds.editor roles/serviceusage.serviceUsageConsumer roles/logging.viewer roles/storage.objectAdmin; do
+for role in roles/cloudbuild.builds.editor roles/serviceusage.serviceUsageConsumer roles/logging.viewer roles/storage.admin; do
   gcloud projects add-iam-policy-binding $P --member=serviceAccount:$SA --role=$role --condition=None >/dev/null
 done
 gcloud iam service-accounts add-iam-policy-binding bas-build@$P.iam.gserviceaccount.com --project=$P \
