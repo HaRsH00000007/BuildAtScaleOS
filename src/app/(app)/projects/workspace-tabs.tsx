@@ -22,6 +22,8 @@ import { FinanceEntryForm, InvoiceUploadForm, ProjectValueForm } from "./workspa
 // and a second place for messages gets missed); Invoices keeps uploaded copies of the invoices sent to the client.
 export const TABS = ["overview", "tasks", "files", "members", "deliverables", "expenses", "notes", "invoices"] as const;
 export type Tab = (typeof TABS)[number];
+/** Tabs that belong to project profitability, hidden while it is switched off (deploy.ts). */
+export const FINANCE_TABS: Tab[] = ["expenses", "invoices"];
 export const TAB_LABEL: Record<Tab, string> = {
   overview: "Overview",
   tasks: "Tasks",

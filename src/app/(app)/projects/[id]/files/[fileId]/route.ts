@@ -1,5 +1,6 @@
 import { getCurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { profitabilityEnabled } from "@/lib/deploy";
 import { canSeeProjectFinance } from "@/lib/projects";
 
 // An uploaded project file (Invoices tab). Only people who can see the project's money may open it. PDFs and images
@@ -7,6 +8,7 @@ import { canSeeProjectFinance } from "@/lib/projects";
 const INLINE = new Set(["application/pdf", "image/png", "image/jpeg", "image/webp"]);
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string; fileId: string }> }) {
+  if (!profitabilityEnabled()) return new Response("Not found.", { status: 404 });
   const user = await getCurrentUser();
   if (!user) return new Response("Sign in to open this file.", { status: 401 });
   const { id, fileId } = await params;

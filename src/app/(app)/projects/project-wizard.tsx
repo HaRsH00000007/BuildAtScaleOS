@@ -33,6 +33,7 @@ export function ProjectWizard({
   currentUserId,
   today,
   cancelHref,
+  finance = true,
 }: {
   clients: Option[];
   people: Person[];
@@ -41,6 +42,8 @@ export function ProjectWizard({
   currentUserId: string;
   today: string;
   cancelHref: string;
+  /** False while project profitability is switched off (deploy.ts): step 2 asks only for dates and no money shows. */
+  finance?: boolean;
 }) {
   const [state, formAction] = useActionState<ActionState, FormData>(createProject, {});
   const [step, setStep] = useState(0);
@@ -86,7 +89,7 @@ export function ProjectWizard({
       if (!v.startDate) e.startDate = "Enter the project start date";
       if (!v.endDate) e.endDate = "Enter the project end date";
       else if (v.startDate && v.endDate < v.startDate) e.endDate = "End date must be on or after the start date";
-      if (v.value.trim() === "") e.value = "Enter the project value";
+      if (finance && v.value.trim() === "") e.value = "Enter the project value";
       for (const k of ["value", "otherIncome", "directExpenses"] as const) if (Number.isNaN(parseAmount(v[k]))) e[k] = "Enter an amount in rupees, e.g. 80000";
     }
     setErrors(e);
@@ -168,7 +171,7 @@ export function ProjectWizard({
 
             {/* Step 2: Project Value */}
             <div className={cx("grid gap-6 lg:grid-cols-[minmax(0,1fr)_420px]", step !== 1 && "hidden")}>
-              <Panel title="Add Project Value" subtitle="Specify the project value">
+              <Panel title={finance ? "Add Project Value" : "Project Dates"} subtitle={finance ? "Specify the project value" : "When the project starts and ends"}>
                 <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
                   <WField label="Project Start Date" required error={errors.startDate} htmlFor="startDate">
                     <input id="startDate" name="startDate" type="date" value={v.startDate} onChange={(e) => set("startDate", e.target.value)} className="input h-12" />
@@ -177,12 +180,14 @@ export function ProjectWizard({
                     <input id="endDate" name="endDate" type="date" min={v.startDate} value={v.endDate} onChange={(e) => set("endDate", e.target.value)} className="input h-12" />
                   </WField>
                 </div>
-                <div className="mt-5 space-y-5">
+                {!finance && <input type="hidden" name="value" value="0" />}
+                <div className={cx("mt-5 space-y-5", !finance && "hidden")}>
                   <Money id="value" label="Project Value" required info={v.billingType === "RETAINER" ? "The monthly retainer fee." : "The total fee agreed with the client."} value={v.value} onChange={(s) => set("value", s)} error={errors.value} />
                   <Money id="otherIncome" label="Additional Income" info="Income on top of the project value, such as a one-off setup fee." value={v.otherIncome} onChange={(s) => set("otherIncome", s)} error={errors.otherIncome} />
                   <Money id="directExpenses" label="Direct Expenses (if any)" info="Costs you pay out for this project, such as ad spend or tools." value={v.directExpenses} onChange={(s) => set("directExpenses", s)} error={errors.directExpenses} />
                 </div>
               </Panel>
+              {finance && (
               <Summary>
                 <div className="flex items-center justify-between rounded-xl bg-brand-50 px-4 py-3 font-bold text-ink">
                   <span>▾ Total Project Value:</span>
@@ -194,6 +199,7 @@ export function ProjectWizard({
                   <SumRow label="Additional Cost:" value={formatINR(f.directExpenses)} />
                 </dl>
               </Summary>
+              )}
             </div>
 
             {/* Step 3: Department & Members */}
@@ -210,6 +216,7 @@ export function ProjectWizard({
                     <input key={id} type="hidden" name="memberIds" value={id} />
                   ))}
               </div>
+              {finance && (
               <Summary>
                 <dl className="space-y-2.5 text-sm text-slate-600">
                   <SumRow label="Project Value:" value={formatINR(f.value)} />
@@ -225,6 +232,7 @@ export function ProjectWizard({
                 </dl>
                 <p className="mt-3 text-xs text-slate-500">Before labour cost. Profit % is of the total project value.</p>
               </Summary>
+              )}
             </div>
 
             <input type="hidden" name="isBillable" value={String(v.isBillable)} />

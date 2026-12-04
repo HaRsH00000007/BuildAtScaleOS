@@ -7,6 +7,16 @@ const PIPELINE = "/ops/pipeline";
 
 export const pipelineOnly = () => process.env.PIPELINE_ONLY === "true";
 
+/**
+ * Project profitability (Phase 2: project value, income and expenses, estimated profit, invoices). It is built on the
+ * dev branch while the live task tracker runs from main, so it stays off in production until it ships:
+ * FEATURE_PROFITABILITY=true or false sets it; unset, it is on locally and off on a pipeline-only deployment.
+ */
+export function profitabilityEnabled(): boolean {
+  const v = process.env.FEATURE_PROFITABILITY;
+  return v ? v === "true" : !pipelineOnly();
+}
+
 // The pipeline's "New task" button and the task panel's full-task link open these single-task pages.
 const TASK_PAGE = /^\/my-tasks\/(new|(?!complete$|report$)[^/]+(\/edit)?)$/;
 

@@ -16,7 +16,8 @@ import { when } from "@/components/task-sections";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
 import { archiveProject, restoreProject } from "../actions";
 import { navParams, readNavigator } from "../navigator";
-import { ExpensesTab, InvoicesTab, MembersTab, OverviewTab, PLACEHOLDER_TABS, PlaceholderTab, TAB_LABEL, TABS, TasksTab, type Tab } from "../workspace-tabs";
+import { ExpensesTab, FINANCE_TABS, InvoicesTab, MembersTab, OverviewTab, PLACEHOLDER_TABS, PlaceholderTab, TAB_LABEL, TABS, TasksTab, type Tab } from "../workspace-tabs";
+import { profitabilityEnabled } from "@/lib/deploy";
 import { WorkstreamDialog, WorkstreamIntro } from "../workspace-forms";
 
 // Project page (UI handoff: Project.html): breadcrumb, header with client chips, lead, dates and status; progress with
@@ -67,13 +68,16 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const now = new Date();
   const today = dayIn(now, TIME_ZONE);
   const { month } = readNavigator(sp);
-  const tab: Tab = TABS.includes(sp.tab as Tab) ? (sp.tab as Tab) : "overview";
+  // Profitability is off on the live task tracker (deploy.ts): no money card, no Expenses or Invoices tab.
+  const profitability = profitabilityEnabled();
+  const tabs = TABS.filter((t) => profitability || !FINANCE_TABS.includes(t));
+  const tab: Tab = tabs.includes(sp.tab as Tab) ? (sp.tab as Tab) : "overview";
   const [manage, showFinance, events] = await Promise.all([
     canManageProject(user, id),
     canSeeProjectFinance(user, id),
     db.taskEvent.findMany({ where: { task: { projectId: id } }, orderBy: { createdAt: "desc" }, take: 6, include: { user: { select: { name: true } }, task: { select: { code: true } } } }),
   ]);
-  const finance = showFinance ? computeFinancials({ value: Number(project.value), ...(await loadFinanceTotals(project, month)) }) : null;
+  const finance = showFinance && profitability ? computeFinancials({ value: Number(project.value), ...(await loadFinanceTotals(project, month)) }) : null;
   const lead = project.members.find((m) => m.role === "MANAGER")?.user.name;
   const memberOptions = project.members.map((m) => ({ id: m.user.id, name: m.user.name }));
   const clients = [project.client, ...project.otherClients.map((o) => o.client)];
@@ -333,7 +337,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       </section>
 
       <nav className="flex gap-1 overflow-x-auto rounded-2xl border border-line bg-surface p-1.5 text-sm" aria-label="Project sections">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <Link
             key={t}
             href={here({ tab: t === "overview" ? undefined : t })}

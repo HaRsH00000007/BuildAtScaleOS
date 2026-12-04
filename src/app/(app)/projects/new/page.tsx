@@ -1,4 +1,5 @@
 import { can, requirePermission } from "@/lib/auth";
+import { profitabilityEnabled } from "@/lib/deploy";
 import { db } from "@/lib/db";
 import { todayUtc } from "@/lib/org";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
@@ -22,6 +23,7 @@ export default async function NewProjectPage({ searchParams }: { searchParams: S
       currentUserId={user.id}
       today={todayUtc().toISOString().slice(0, 10)}
       cancelHref={withParams("/projects", navParams(params), {})}
+      finance={profitabilityEnabled()}
     />
   );
 }

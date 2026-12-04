@@ -1,0 +1,44 @@
+# Deploys production (the live task tracker) whenever main changes.
+#
+# Branches:
+#   main = production. Only merged pull requests from dev land here; every push deploys.
+#   dev  = day-to-day work. Run it locally; open a pull request dev -> main to release.
+#
+# GitHub signs in to Google Cloud with keyless OIDC (Workload Identity Federation), so no key is stored on GitHub.
+# One-time setup: scripts/setup-github-deploy.sh. The cloud side trusts only this repository's main branch.
+name: Deploy production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/480970647327/locations/global/workloadIdentityPools/github/providers/buildatscale
+          service_account: bas-github@project-e9cf601e-0348-4e90-87b.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      # The same build as a manual deploy: tests, images, migrations, Cloud Run (cloudbuild.yaml).
+      - name: Build and deploy
+        run: |
+          gcloud builds submit . \
+            --region=asia-south1 \
+            --config=cloudbuild.yaml \
+            --substitutions=SHORT_SHA=${GITHUB_SHA::7}
