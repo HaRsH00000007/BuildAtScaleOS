@@ -90,6 +90,24 @@ copies departments, task types, people (same passwords), clients, projects, memb
 entries, keeping ids and PRJ/TSK codes. It refuses to run if this database already has projects or tasks. Done locally
 on 2026-10-29 (12 people, 6 projects, 66 tasks, 197 time entries; Finance role → Employee).
 
+## Deployed
+
+Production runs on Google Cloud (project `project-e9cf601e-0348-4e90-87b`, region `asia-south1`).
+
+| What | Link |
+|---|---|
+| Live app | https://ops.buildatscale.com |
+| Cloud Run address (same app, no custom domain) | https://bas-web-o6xpgrstua-el.a.run.app |
+| Cloud Run service `bas-web` | https://console.cloud.google.com/run/detail/asia-south1/bas-web?project=project-e9cf601e-0348-4e90-87b |
+| Builds (Cloud Build) | https://console.cloud.google.com/cloud-build/builds;region=asia-south1?project=project-e9cf601e-0348-4e90-87b |
+| Database (Cloud SQL) | https://console.cloud.google.com/sql/instances?project=project-e9cf601e-0348-4e90-87b |
+| GitHub Actions (CI and deploys) | https://github.com/HaRsH00000007/BuildAtScaleOS/actions |
+
+**How a change goes live:** work on `dev` → open a pull request `dev` → `main` → the **Checks** job (`.github/workflows/ci.yml`:
+type-check, tests, production build) must pass → merge. Merging to `main` runs `.github/workflows/deploy.yml`, which
+runs `cloudbuild.yaml`: tests, images, database migrations, then the new Cloud Run version. `main` is protected: no
+direct pushes. To roll back, send traffic to the previous revision in the Cloud Run console.
+
 ## Checks
 
 | Check | Command |
