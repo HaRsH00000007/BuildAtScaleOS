@@ -8,7 +8,7 @@ import { dateDay } from "@/lib/ops-metrics";
 import { todayUtc } from "@/lib/org";
 import { readParams, type SearchParams } from "@/lib/url";
 import { loadWorkCalendar } from "@/lib/work-calendar";
-import { formatClock, leaveDays, parseHm } from "@/lib/work-clock";
+import { formatClock, leaveDays, leaveSpanOf, parseHm } from "@/lib/work-clock";
 import { requestLeave, withdrawLeave } from "./actions";
 import { LeaveForm } from "./leave-form";
 
@@ -38,7 +38,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Search
     r.kind === "HOURS"
       ? `Different hours: ${formatClock(parseHm(r.startTime ?? "10:00"))} to ${formatClock(parseHm(r.endTime ?? "18:00"))}, ${r.toDate ? `${rangeLabel({ from: dateDay(r.fromDate), to: dateDay(r.toDate), half: "FULL" })} only` : `from ${rangeLabel({ from: dateDay(r.fromDate), to: dateDay(r.fromDate), half: "FULL" })}, ongoing`}`
       : (() => {
-          const l = { from: dateDay(r.fromDate), to: dateDay(r.toDate ?? r.fromDate), half: r.half };
+          const l = leaveSpanOf(r);
           return `${rangeLabel(l)} · ${daysLabel(leaveDays(cal, l))}`;
         })();
 
@@ -83,6 +83,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Search
             holidays={[...cal.holidays]}
             workDays={cal.workDays}
             standard={cal.standard}
+            myHours={cal.custom.get(user.id) ?? []}
             defaultBackup={defaultBackup}
             startKind={params.kind === "hours" ? "HOURS" : "TIME_OFF"}
           />

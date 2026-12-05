@@ -3,7 +3,7 @@ import { cache } from "react";
 import { db } from "./db";
 import { dateDay } from "./ops-metrics";
 import { getOrgSettings, TIME_ZONE } from "./org";
-import { parseHm, STANDARD_HOURS, STANDARD_WORK_DAYS, type CustomHoursRule, type LeaveSpan, type WorkCalendar } from "./work-clock";
+import { leaveSpanOf, parseHm, STANDARD_HOURS, STANDARD_WORK_DAYS, type CustomHoursRule, type LeaveSpan, type WorkCalendar } from "./work-clock";
 
 // Builds the working-hours calendar (work-clock.ts) from Settings, holidays, custom hours and approved time off.
 // Cached per request: pages call it freely.
@@ -13,7 +13,7 @@ export const loadWorkCalendar = cache(async (): Promise<WorkCalendar> => {
     getOrgSettings(),
     db.holiday.findMany({ select: { date: true } }),
     db.customHours.findMany({ select: { userId: true, startTime: true, endTime: true, fromDate: true, untilDate: true } }),
-    db.leaveRequest.findMany({ where: { kind: "TIME_OFF", status: "APPROVED" }, select: { userId: true, fromDate: true, toDate: true, half: true } }),
+    db.leaveRequest.findMany({ where: { kind: "TIME_OFF", status: "APPROVED" }, select: { userId: true, fromDate: true, toDate: true, half: true, startTime: true, endTime: true } }),
   ]);
   const start = parseHm(org.dayStart);
   const end = parseHm(org.dayEnd);
@@ -24,7 +24,7 @@ export const loadWorkCalendar = cache(async (): Promise<WorkCalendar> => {
   }
   const leaveMap = new Map<string, LeaveSpan[]>();
   for (const l of leave) {
-    const span = { from: dateDay(l.fromDate), to: dateDay(l.toDate ?? l.fromDate), half: l.half };
+    const span = leaveSpanOf(l);
     leaveMap.set(l.userId, [...(leaveMap.get(l.userId) ?? []), span]);
   }
   return {

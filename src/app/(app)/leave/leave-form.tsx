@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { buttonClass, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
-import { addWorkingDays, emptyCalendar, formatClock, leaveDays, parseHm, type LeaveHalf } from "@/lib/work-clock";
+import { addWorkingDays, emptyCalendar, formatClock, hoursOn, leaveDays, parseHm, toHm, type CustomHoursRule } from "@/lib/work-clock";
 
 // Time off and hours (UI handoff: Leave.html). One form with a "Time off | Different hours" switch. Time off lists the
 // person's tasks due while they're away; each can be kept (its due date moves past the leave) or handed to anyone on
@@ -28,6 +28,7 @@ export function LeaveForm({
   holidays,
   workDays,
   standard,
+  myHours,
   defaultBackup,
   startKind,
 }: {
@@ -39,14 +40,21 @@ export function LeaveForm({
   holidays: string[];
   workDays: number[];
   standard: { start: number; end: number };
+  myHours: CustomHoursRule[];
   defaultBackup: string | null;
   startKind: "TIME_OFF" | "HOURS";
 }) {
-  const cal = useMemo(() => emptyCalendar("Asia/Kolkata", { holidays: new Set(holidays), workDays, standard }), [holidays, workDays, standard]);
+  const cal = useMemo(
+    () => emptyCalendar("Asia/Kolkata", { holidays: new Set(holidays), workDays, standard, custom: new Map([[me, myHours]]) }),
+    [holidays, workDays, standard, me, myHours],
+  );
   const [kind, setKind] = useState(startKind);
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
-  const [half, setHalf] = useState<LeaveHalf>("FULL");
+  const [half, setHalf] = useState<"FULL" | "HALF">("FULL");
+  // A half day's hours off; null = the first half of the person's hours that day.
+  const [os, setOs] = useState<string | null>(null);
+  const [oe, setOe] = useState<string | null>(null);
   const [choices, setChoices] = useState<Record<string, string>>({});
   const [hs, setHs] = useState("11:00");
   const [he, setHe] = useState("19:00");
@@ -55,7 +63,15 @@ export function LeaveForm({
 
   const single = from === to;
   const bad = !from || !to || to < from;
-  const span = { from, to, half: single ? half : ("FULL" as LeaveHalf) };
+  const day = hoursOn(cal, me, from || today);
+  const mid = day.start + Math.round((day.end - day.start) / 2);
+  const offStart = os ?? toHm(day.start);
+  const offEnd = oe ?? toHm(mid);
+  const isHalf = single && half === "HALF";
+  const offS = parseHm(offStart);
+  const offE = parseHm(offEnd);
+  const halfBad = isHalf && (!offStart || !offEnd || offE <= offS || offS < day.start || offE > day.end || (offS === day.start && offE === day.end));
+  const span = isHalf ? { from, to, half: "HALF" as const, off: { start: offS, end: offE } } : { from, to, half: "FULL" as const };
   const n = bad ? 0 : leaveDays(cal, span);
   const back = bad ? from : addWorkingDays(cal, to, 1);
   const due = bad ? [] : tasks.filter((t) => t.due >= from && t.due <= back);
@@ -63,7 +79,7 @@ export function LeaveForm({
   const suggested = others.length ? others.reduce((a, b) => (b.open < a.open ? b : a)).id : null;
   const hbad = !hs || !he || parseHm(he) <= parseHm(hs) || !hf || (!!hu && hu < hf);
   const hlen = hbad ? 0 : (parseHm(he) - parseHm(hs)) / 60;
-  const when = bad ? "" : single ? fmt(from) + (span.half === "AM" ? ", morning" : span.half === "PM" ? ", afternoon" : "") : `${fmt(from)} to ${fmt(to)}`;
+  const when = bad ? "" : single ? fmt(from) + (isHalf ? `, ${formatClock(offS)} to ${formatClock(offE)}` : "") : `${fmt(from)} to ${fmt(to)}`;
 
   return (
     <ActionForm action={action} className="flex flex-col">
@@ -130,6 +146,8 @@ export function LeaveForm({
                       onChange={(e) => {
                         setFrom(e.target.value);
                         if (to < e.target.value) setTo(e.target.value);
+                        setOs(null); // hours differ by day: start again from that day's first half
+                        setOe(null);
                       }}
                       className={inputClass}
                       required
@@ -145,8 +163,7 @@ export function LeaveForm({
                     {(
                       [
                         ["FULL", "Full day"],
-                        ["AM", "Morning off"],
-                        ["PM", "Afternoon off"],
+                        ["HALF", "Half day"],
                       ] as const
                     ).map(([k, l]) => (
                       <button key={k} type="button" aria-pressed={half === k} className={seg(half === k)} onClick={() => setHalf(k)}>
@@ -155,10 +172,33 @@ export function LeaveForm({
                     ))}
                   </div>
                 )}
-                <input type="hidden" name="half" value={single ? half : "FULL"} />
-                {bad ? (
+                {isHalf && (
+                  <>
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className={labelClass}>
+                        Off from
+                        <input type="time" name="start" value={offStart} min={toHm(day.start)} max={toHm(day.end)} onChange={(e) => setOs(e.target.value)} className={inputClass} required />
+                      </label>
+                      <label className={labelClass}>
+                        Off until
+                        <input type="time" name="end" value={offEnd} min={toHm(day.start)} max={toHm(day.end)} onChange={(e) => setOe(e.target.value)} className={inputClass} required />
+                      </label>
+                    </div>
+                    <p className="-mt-2 text-xs text-muted">
+                      Your hours that day are {formatClock(day.start)} to {formatClock(day.end)}. Your clock pauses only for the hours you pick.
+                    </p>
+                  </>
+                )}
+                <input type="hidden" name="half" value={isHalf ? "HALF" : "FULL"} />
+                {bad || halfBad ? (
                   <p role="alert" className="text-[13px] text-bad">
-                    The last day can&apos;t be before the first day.
+                    {bad
+                      ? "The last day can't be before the first day."
+                      : offE <= offS
+                        ? "The end time must be after the start time."
+                        : offS === day.start && offE === day.end
+                          ? "Those hours are your whole day. Pick Full day instead."
+                          : `Pick hours inside your working hours, ${formatClock(day.start)} to ${formatClock(day.end)}.`}
                   </p>
                 ) : (
                   <p className="rounded-[10px] bg-sunken px-3 py-2.5 text-[13px] text-ink">
@@ -226,7 +266,7 @@ export function LeaveForm({
             <Link href="/home" className={buttonClass("secondary")}>
               Cancel
             </Link>
-            {(kind === "HOURS" ? hbad : bad) ? (
+            {(kind === "HOURS" ? hbad : bad || halfBad) ? (
               <button type="button" disabled className={buttonClass("primary")}>
                 Send for approval
               </button>

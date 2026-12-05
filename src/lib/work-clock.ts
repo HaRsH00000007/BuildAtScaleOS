@@ -4,16 +4,26 @@
 //   · Standard hours are 10 AM to 6 PM, Monday to Saturday. Sundays and holidays never count. Saturdays are working days
 //     unless a holiday falls on one.
 //   · A person with custom hours counts only inside their own hours, for the dates those hours cover.
-//   · Approved leave pauses that person's clock: a full day removes the day, a half day removes the morning or the
-//     afternoon half of their hours.
+//   · Approved leave pauses that person's clock: a full day removes the day, a half day removes only the hours the
+//     person picked (older half days removed the morning or the afternoon half of their hours).
 //   · The task's status decides whose clock runs (clockHolder): the assignee's while it is In Progress or in Revisions,
 //     the reviewer's while it is Under Review, nobody's while it waits on the client, is on hold or sits in the backlog.
 import type { TaskStatus } from "./tasks";
 
 export type DayHours = { start: number; end: number }; // minutes after midnight, org time zone
 export type CustomHoursRule = { from: string; until: string | null } & DayHours; // YYYY-MM-DD, until inclusive
-export type LeaveHalf = "FULL" | "AM" | "PM"; // AM = morning off, PM = afternoon off
-export type LeaveSpan = { from: string; to: string; half: LeaveHalf };
+// HALF = half day off for the hours in `off`. AM (morning off) and PM (afternoon off) are older half days, kept so
+// requests made before the change still read correctly.
+export type LeaveHalf = "FULL" | "HALF" | "AM" | "PM";
+export type LeaveSpan = { from: string; to: string; half: LeaveHalf; off?: DayHours };
+
+/** A leave request row as a LeaveSpan: dates as YYYY-MM-DD, a half day's hours off from its start and end times. */
+export function leaveSpanOf(r: { fromDate: Date; toDate: Date | null; half: LeaveHalf; startTime?: string | null; endTime?: string | null }): LeaveSpan {
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  const span: LeaveSpan = { from: day(r.fromDate), to: day(r.toDate ?? r.fromDate), half: r.half };
+  if (r.half === "HALF" && r.startTime && r.endTime) span.off = { start: parseHm(r.startTime), end: parseHm(r.endTime) };
+  return span;
+}
 
 export type WorkCalendar = {
   timeZone: string;
@@ -90,6 +100,14 @@ export function windowsOn(cal: WorkCalendar, userId: string | null, day: string)
   // A leave of several days is always whole days; a half day applies only to a single-day leave.
   if (off.half === "FULL" || off.from !== off.to) return [];
   const mid = h.start + Math.round((h.end - h.start) / 2);
+  if (off.half === "HALF") {
+    // Only the hours picked are off; without them, the first half of the day.
+    const o = off.off ?? { start: h.start, end: mid };
+    return [
+      { start: h.start, end: Math.min(h.end, o.start) },
+      { start: Math.max(h.start, o.end), end: h.end },
+    ].filter((w) => w.end > w.start);
+  }
   return off.half === "AM" ? [{ start: mid, end: h.end }] : [{ start: h.start, end: mid }];
 }
 
@@ -118,7 +136,7 @@ export function countWorkingDays(cal: WorkCalendar, from: string, to: string): n
   return n;
 }
 
-/** Leave length in working days: half a day for a single-day half, else the working days it covers. */
+/** Leave length in working days: half a day for a single-day half (whatever hours were picked), else the working days it covers. */
 export function leaveDays(cal: WorkCalendar, l: LeaveSpan): number {
   if (l.from === l.to && l.half !== "FULL") return isWorkingDay(cal, l.from) ? 0.5 : 0;
   return countWorkingDays(cal, l.from, l.to);

@@ -10,7 +10,8 @@ import { db } from "@/lib/db";
 import { approveLeave, declineLeave, undoLeaveDecision } from "@/lib/leave";
 import { dateDay } from "@/lib/ops-metrics";
 import { todayUtc } from "@/lib/org";
-import { addDays, parseHm } from "@/lib/work-clock";
+import { loadWorkCalendar } from "@/lib/work-calendar";
+import { addDays, formatClock, hoursOn, parseHm } from "@/lib/work-clock";
 
 // Time off and hours (UI handoff, Dec 2026). Anyone asks for time off or different hours for themselves; admins
 // (settings.manage) approve, decline or undo, and manage holidays, working hours and custom hours.
@@ -32,11 +33,15 @@ const leaveSchema = z
   .object({
     from: day("Pick the first day off"),
     to: day("Pick the last day off"),
-    half: z.enum(["FULL", "AM", "PM"]).default("FULL"),
+    half: z.enum(["FULL", "HALF"]).default("FULL"),
+    start: z.string().regex(HM, "Pick the time your half day starts").optional(),
+    end: z.string().regex(HM, "Pick the time your half day ends").optional(),
     note: z.string().max(1000).optional(),
     backupReviewerId: z.string().optional(),
   })
-  .refine((v) => v.to >= v.from, { message: "The last day can't be before the first day.", path: ["to"] });
+  .refine((v) => v.to >= v.from, { message: "The last day can't be before the first day.", path: ["to"] })
+  .refine((v) => v.from !== v.to || v.half !== "HALF" || (v.start && v.end), { message: "Pick the hours you'll be off.", path: ["start"] })
+  .refine((v) => v.from !== v.to || v.half !== "HALF" || !v.start || !v.end || parseHm(v.end) > parseHm(v.start), { message: "The end time must be after the start time.", path: ["end"] });
 
 const hoursSchema = z
   .object({
@@ -68,6 +73,15 @@ export async function requestLeave(_: ActionState, formData: FormData): Promise<
       const parsed = leaveSchema.safeParse(raw);
       if (!parsed.success) return { ...fromZod(parsed.error), error: parsed.error.issues[0]?.message };
       const v = parsed.data;
+      // A half day applies only to a single day; its hours must sit inside the person's working hours that day.
+      const half = v.from === v.to ? v.half : "FULL";
+      if (half === "HALF") {
+        const h = hoursOn(await loadWorkCalendar(), user.id, v.from);
+        const s = parseHm(v.start!);
+        const e = parseHm(v.end!);
+        if (s < h.start || e > h.end) return { error: `Pick hours inside your working hours that day, ${formatClock(h.start)} to ${formatClock(h.end)}.` };
+        if (s === h.start && e === h.end) return { error: "Those hours are your whole day. Pick Full day instead." };
+      }
       const overlap = await db.leaveRequest.findFirst({ where: { userId: user.id, kind: "TIME_OFF", status: { in: ["PENDING", "APPROVED"] }, fromDate: { lte: asDate(v.to) }, toDate: { gte: asDate(v.from) } } });
       if (overlap) return { error: "You already have time off asked for or approved on some of these days." };
       const people = new Set((await db.user.findMany({ where: { status: "ACTIVE" }, select: { id: true } })).map((p) => p.id));
@@ -78,7 +92,7 @@ export async function requestLeave(_: ActionState, formData: FormData): Promise<
       }
       const backup = v.backupReviewerId && people.has(v.backupReviewerId) && v.backupReviewerId !== user.id ? v.backupReviewerId : null;
       const row = await db.leaveRequest.create({
-        data: { userId: user.id, kind: "TIME_OFF", fromDate: asDate(v.from), toDate: asDate(v.to), half: v.from === v.to ? v.half : "FULL", note: v.note ?? null, backupReviewerId: backup, plan },
+        data: { userId: user.id, kind: "TIME_OFF", fromDate: asDate(v.from), toDate: asDate(v.to), half, startTime: half === "HALF" ? v.start : null, endTime: half === "HALF" ? v.end : null, note: v.note ?? null, backupReviewerId: backup, plan },
       });
       id = row.id;
     }

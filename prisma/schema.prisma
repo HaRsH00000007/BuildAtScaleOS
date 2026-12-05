@@ -553,8 +553,9 @@ enum LeaveStatus {
 
 enum LeaveHalf {
   FULL
-  AM // morning off
-  PM // afternoon off
+  AM // morning off (older half days)
+  PM // afternoon off (older half days)
+  HALF // half day: off from startTime to endTime, hours the person picked
 }
 
 // Time off and different-hours requests (Time off and hours form). Nothing changes until an admin approves: then the
@@ -569,8 +570,8 @@ model LeaveRequest {
   fromDate          DateTime    @db.Date
   toDate            DateTime?   @db.Date // time off: last day off; hours: until (optional)
   half              LeaveHalf   @default(FULL) // a single day can be half
-  startTime         String? // hours: "HH:MM"
-  endTime           String?
+  startTime         String? // hours: "HH:MM"; a HALF day: the time off starts
+  endTime           String? // hours: "HH:MM"; a HALF day: the time off ends
   note              String?
   backupReviewerId  String?
   backupReviewer    User?       @relation("LeaveBackup", fields: [backupReviewerId], references: [id], onDelete: SetNull)

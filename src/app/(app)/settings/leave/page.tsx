@@ -8,7 +8,7 @@ import { dateDay } from "@/lib/ops-metrics";
 import { todayUtc } from "@/lib/org";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
 import { loadWorkCalendar } from "@/lib/work-calendar";
-import { addWorkingDays, formatClock, leaveDays, parseHm } from "@/lib/work-clock";
+import { addWorkingDays, formatClock, leaveDays, leaveSpanOf, parseHm } from "@/lib/work-clock";
 import { approveLeaveRequest, declineLeaveRequest, undoLeaveRequest } from "../../leave/actions";
 
 // Leave and hours (UI handoff: LeaveRequests.html). Admins only. Approve or decline time off and different-hours
@@ -38,7 +38,7 @@ export default async function LeaveRequestsPage({ searchParams }: { searchParams
     pending
       .filter((r) => r.kind === "TIME_OFF")
       .map(async (r) => {
-        const l: LeaveDates = { from: dateDay(r.fromDate), to: dateDay(r.toDate ?? r.fromDate), half: r.half };
+        const l: LeaveDates = leaveSpanOf(r);
         return { r, l, tasks: await tasksDueWhileAway(r.userId, l, cal) };
       }),
   );
@@ -49,7 +49,7 @@ export default async function LeaveRequestsPage({ searchParams }: { searchParams
   const year = params.year && years.includes(params.year) ? params.year : today.slice(0, 4);
   const person = params.person && name.has(params.person) ? params.person : "";
   const inYear = approvedAll.filter((r) => dateDay(r.fromDate).slice(0, 4) === year);
-  const span = (r: (typeof approvedAll)[number]): LeaveDates => ({ from: dateDay(r.fromDate), to: dateDay(r.toDate ?? r.fromDate), half: r.half });
+  const span = (r: (typeof approvedAll)[number]): LeaveDates => leaveSpanOf(r);
   const shown = inYear.filter((r) => !person || r.userId === person);
   const totals = [...new Set(inYear.map((r) => r.userId))]
     .filter((id) => !person || id === person)
@@ -182,7 +182,7 @@ export default async function LeaveRequestsPage({ searchParams }: { searchParams
           <p className="mb-2 text-[13px] text-muted">The last 30 days. Undo sends a request back to waiting and puts back what approving changed.</p>
           <ul className="divide-y divide-line-soft text-sm">
             {recent.map((r) => {
-              const l = { from: dateDay(r.fromDate), to: dateDay(r.toDate ?? r.fromDate), half: r.half };
+              const l = leaveSpanOf(r);
               const what = r.kind === "HOURS" ? `different hours: ${hoursText(r.startTime, r.endTime)}, ${r.toDate ? `${fmtDay(l.from)} to ${fmtDay(l.to)} only` : `from ${fmtDay(l.from)}, ongoing`}` : `${rangeLabel(l)} · ${daysLabel(leaveDays(cal, l))}`;
               const applied = (r.applied ?? {}) as { tasks?: { handedTo: string | null }[]; reviewers?: unknown[] };
               const handed = applied.tasks?.filter((t) => t.handedTo).length ?? 0;
