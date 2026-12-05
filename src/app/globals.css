@@ -74,6 +74,18 @@ h1 {
   @apply mb-1.5 block text-[13px] text-muted;
 }
 
+/* Dropdowns: the browser's own arrow sits against the right edge, so draw one with room around it. Left unlayered on
+   purpose, so this padding wins over each select's px-* utility. Selects that draw their own arrow (appearance-none,
+   like the pipeline's status pill) and list boxes are left alone. */
+select:not([multiple]):not([size]):not(.appearance-none) {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%235f5a50' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1rem;
+  padding-right: 2.5rem;
+}
+
 /* Sidebar logo, a 10-second loop: letter hop, then light sweep. The card itself stays still. */
 .logo-letter {
   display: inline-block;
