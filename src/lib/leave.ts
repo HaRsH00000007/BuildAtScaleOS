@@ -5,7 +5,7 @@ import { dateDay } from "./ops-metrics";
 import { todayUtc } from "./org";
 import { elapsedHours, type TaskStatus } from "./tasks";
 import { loadWorkCalendar } from "./work-calendar";
-import { addDays, addWorkingDays, leaveDays, type LeaveHalf, type WorkCalendar } from "./work-clock";
+import { addDays, addWorkingDays, formatClock, leaveDays, leaveSpanOf, type LeaveSpan, type WorkCalendar } from "./work-clock";
 
 // Time off and different hours (UI handoff, Dec 2026: Leave.html, LeaveRequests.html). A request changes nothing until
 // an admin approves it. Approving time off pauses the person's clock on those days (the calendar reads approved
@@ -18,7 +18,7 @@ export const PLANNABLE: TaskStatus[] = ["PIPELINE", "IN_PROGRESS", "ON_HOLD", "R
 /** Tasks a reviewer can be waiting on. */
 const NOT_DONE: TaskStatus[] = ["PIPELINE", "IN_PROGRESS", "ON_HOLD", "REJECTED", "PENDING_APPROVAL", "CLIENT_REVIEW"];
 
-export type LeaveDates = { from: string; to: string; half: LeaveHalf };
+export type LeaveDates = LeaveSpan;
 export type PlanChoice = "keep" | string; // "keep" or the id of the person who takes the task
 
 /** The working days a leave covers, at least one (a due date moves by this much when the task is kept). */
@@ -72,7 +72,7 @@ export async function approveLeave(requestId: string, adminId: string, planOverr
     return;
   }
 
-  const dates: LeaveDates = { from: dateDay(req.fromDate), to: dateDay(req.toDate ?? req.fromDate), half: req.half };
+  const dates: LeaveDates = leaveSpanOf(req);
   const plan = { ...((req.plan ?? {}) as Record<string, PlanChoice>), ...(planOverride ?? {}) };
   const due = await tasksDueWhileAway(req.userId, dates, cal);
   const shift = shiftDays(cal, dates);
@@ -191,22 +191,28 @@ export async function restoreReviewersAfterLeave(now = new Date()) {
   }
 }
 
-/** Who is off today (Home's grey line): approved time off covering today, with the half shown. */
+/** Who is off today (Home's grey line): approved time off covering today, with the part of the day for a half day. */
 export async function offToday(now = new Date()) {
   const today = todayUtc(now);
   const rows = await db.leaveRequest.findMany({
     where: { kind: "TIME_OFF", status: "APPROVED", fromDate: { lte: today }, toDate: { gte: today } },
-    select: { half: true, fromDate: true, toDate: true, user: { select: { name: true } } },
+    select: { half: true, fromDate: true, toDate: true, startTime: true, endTime: true, user: { select: { name: true } } },
     orderBy: { user: { name: "asc" } },
   });
-  return rows.map((r) => ({ name: r.user.name, half: dateDay(r.fromDate) === dateDay(r.toDate ?? r.fromDate) ? r.half : ("FULL" as LeaveHalf) }));
+  return rows.map((r) => ({ name: r.user.name, part: partOfDay(leaveSpanOf(r)) }));
 }
 
 /** "Thu, 19 Nov" */
 export const fmtDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-/** "Thu, 19 Nov to Sat, 21 Nov" or "Mon, 30 Nov, afternoon". */
+/** The part of the day a single-day half day covers: "10 AM to 2 PM", "morning" (older requests); "" for whole days. */
+export function partOfDay(l: LeaveDates): string {
+  if (l.from !== l.to || l.half === "FULL") return "";
+  if (l.half === "HALF") return l.off ? `${formatClock(l.off.start)} to ${formatClock(l.off.end)}` : "half day";
+  return l.half === "AM" ? "morning" : "afternoon";
+}
+/** "Thu, 19 Nov to Sat, 21 Nov", "Mon, 30 Nov, 10 AM to 2 PM" or "Mon, 30 Nov, afternoon". */
 export function rangeLabel(l: LeaveDates): string {
-  if (l.from === l.to) return fmtDay(l.from) + (l.half === "AM" ? ", morning" : l.half === "PM" ? ", afternoon" : "");
+  if (l.from === l.to) return fmtDay(l.from) + (partOfDay(l) ? `, ${partOfDay(l)}` : "");
   return `${fmtDay(l.from)} to ${fmtDay(l.to)}`;
 }
 export const daysLabel = (n: number) => (n === 0.5 ? "half a day" : `${n} working day${n === 1 ? "" : "s"}`);

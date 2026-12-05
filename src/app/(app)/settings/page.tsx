@@ -13,7 +13,7 @@ import { daysLabel, fmtDay, rangeLabel } from "@/lib/leave";
 import { dateDay } from "@/lib/ops-metrics";
 import { todayUtc } from "@/lib/org";
 import { loadWorkCalendar } from "@/lib/work-calendar";
-import { formatClock, leaveDays, parseHm } from "@/lib/work-clock";
+import { formatClock, leaveDays, leaveSpanOf, parseHm } from "@/lib/work-clock";
 import { logout } from "../../login/actions";
 import { addHoliday, removeCustomHours, removeHoliday, saveCustomHours, saveWorkingHours } from "../leave/actions";
 import { CustomHoursForm, HolidayForm, WorkingHoursForm } from "./hours-forms";
@@ -471,7 +471,7 @@ async function HoursTab({ editId }: { editId?: string }) {
         {leave.length ? (
           <ul className="divide-y divide-line-soft text-sm">
             {leave.map((l) => {
-              const span = { from: dateDay(l.fromDate), to: dateDay(l.toDate ?? l.fromDate), half: l.half };
+              const span = leaveSpanOf(l);
               return (
                 <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
                   <span className="w-28 font-medium text-ink">{l.user.name}</span>

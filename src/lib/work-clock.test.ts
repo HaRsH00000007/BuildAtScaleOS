@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { stageDurations, totalReviewWaitHours } from "./ops-metrics";
-import { addWorkingDays, clockHolder, countWorkingDays, emptyCalendar, heldHours, leaveDays, taskSpan, workingHours } from "./work-clock";
+import { addWorkingDays, clockHolder, countWorkingDays, emptyCalendar, heldHours, leaveDays, leaveSpanOf, taskSpan, workingHours } from "./work-clock";
 
 const TZ = "Asia/Kolkata";
 // IST is UTC+5:30, so 10:00 IST = 04:30Z and 18:00 IST = 12:30Z.
@@ -53,6 +53,33 @@ describe("workingHours", () => {
     expect(workingHours(l, "u1", ist("2026-12-03", "10:00"), ist("2026-12-03", "12:00"))).toBe(2); // morning counts
     expect(workingHours(l, "u1", ist("2026-12-03", "15:00"), ist("2026-12-03", "17:00"))).toBe(0);
     expect(workingHours(l, "u2", ist("2026-12-01", "00:00"), ist("2026-12-01", "23:00"))).toBe(8); // others unaffected
+  });
+
+  it("a half day pauses only the hours picked", () => {
+    const off = (start: string, end: string) => ({ start: Number(start.slice(0, 2)) * 60 + Number(start.slice(3)), end: Number(end.slice(0, 2)) * 60 + Number(end.slice(3)) });
+    const l = emptyCalendar(TZ, {
+      leave: new Map([
+        [
+          "u1",
+          [
+            { from: "2026-12-01", to: "2026-12-01", half: "HALF", off: off("12:00", "15:30") },
+            { from: "2026-12-02", to: "2026-12-02", half: "HALF", off: off("10:00", "14:00") },
+          ],
+        ],
+      ]),
+    });
+    // 1 Dec: 10–12 and 15:30–18 count, 4.5 h; the 3.5 h picked are off.
+    expect(workingHours(l, "u1", ist("2026-12-01", "00:00"), ist("2026-12-01", "23:00"))).toBe(4.5);
+    expect(workingHours(l, "u1", ist("2026-12-01", "12:00"), ist("2026-12-01", "15:30"))).toBe(0);
+    // 2 Dec: off from the start of the day, back at 2 PM.
+    expect(workingHours(l, "u1", ist("2026-12-02", "00:00"), ist("2026-12-02", "23:00"))).toBe(4);
+    expect(leaveDays(l, { from: "2026-12-01", to: "2026-12-01", half: "HALF", off: off("12:00", "15:30") })).toBe(0.5);
+  });
+
+  it("reads a half day's hours from a leave request row", () => {
+    const row = { fromDate: new Date("2026-12-01T00:00:00Z"), toDate: new Date("2026-12-01T00:00:00Z"), half: "HALF" as const, startTime: "11:00", endTime: "15:00" };
+    expect(leaveSpanOf(row)).toEqual({ from: "2026-12-01", to: "2026-12-01", half: "HALF", off: { start: 660, end: 900 } });
+    expect(leaveSpanOf({ ...row, half: "FULL" })).toEqual({ from: "2026-12-01", to: "2026-12-01", half: "FULL" });
   });
 });
 

@@ -424,7 +424,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
       {/* UI handoff (Dec 2026): Home ends with one small grey line, desktop only. Members see who is off today, never
           anyone's leave history; the main way in to Time off is each person's Profile. */}
       <p className="mt-6 hidden text-xs text-muted sm:block">
-        {away.length ? `Off today: ${away.map((a) => a.name + (a.half === "AM" ? " (morning)" : a.half === "PM" ? " (afternoon)" : "")).join(", ")}` : "Off today: nobody"}
+        {away.length ? `Off today: ${away.map((a) => a.name + (a.part ? ` (${a.part})` : "")).join(", ")}` : "Off today: nobody"}
         {" · "}
         <Link href="/leave" className="underline underline-offset-2 hover:text-ink">
           Time off or different hours
