@@ -110,7 +110,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
           <Card title={`Review rounds · ${task.revisionCount} ${task.revisionCount === 1 ? "revision" : "revisions"}`}>
             <ReviewRounds rounds={detail.rounds} now={now} />
             <div className="mt-5 border-t border-line-soft pt-4">
-              <DeliveryTrio kpis={detail.kpis} />
+              <DeliveryTrio kpis={detail.kpis} assignee={task.assignee?.name} />
             </div>
           </Card>
 

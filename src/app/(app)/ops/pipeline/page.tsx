@@ -18,22 +18,17 @@ import {
   LinkButton,
   Modal,
   Segmented,
-  Stat,
 } from "@/components/ui";
 import { can, requirePermission, type CurrentUser } from "@/lib/auth";
 import { listBlockerTypes } from "@/lib/blocker-types";
 import { db } from "@/lib/db";
-import { formatDate, formatHours, formatPct, monthLabel } from "@/lib/format";
+import { formatDate, formatPct, monthLabel } from "@/lib/format";
 import {
-  commitmentVarianceDays,
   dateDay,
   dayIn,
   dueText,
   formatDayIn,
-  formatDuration,
-  formatHoursDecimal,
   formatTimeSlot,
-  formatVariance,
   isInReview,
   sheetSla,
   TIME_SLOTS,
@@ -75,7 +70,6 @@ import {
   blockTask,
   decideReview,
   moveTask,
-  setCommitment,
   setDeadlineTime,
   setFirstSubmission,
   setPreviewLink,
@@ -1050,7 +1044,6 @@ async function TaskPanel({
       },
       assignedBy: { select: { name: true } },
       taskType: { select: { name: true } },
-      timeEntries: { select: { hours: true } },
     },
   });
   if (!t) return null;
@@ -1065,9 +1058,6 @@ async function TaskPanel({
     now,
     TIME_ZONE,
   );
-  const sla = sheetSla(t, now, TIME_ZONE);
-  const logged = t.timeEntries.reduce((s, e) => s + Number(e.hours), 0);
-  const variance = commitmentVarianceDays(t, TIME_ZONE);
   const canEditBlocker =
     t.status === "ON_HOLD" && (r.isAssignee || r.isAssigner);
   const canEditNotes = r.isAssignee || r.isAssigner || r.isReviewer;
@@ -1357,50 +1347,7 @@ async function TaskPanel({
         </PanelSection>
 
         <PanelSection>
-          <DeliveryTrio kpis={detail.kpis} />
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <Stat
-              label="Net turnaround (working h)"
-              value={formatHoursDecimal(detail.kpis.netTurnaround)}
-            />
-            <Stat
-              label="Review wait (working h)"
-              value={formatHoursDecimal(detail.kpis.reviewWait)}
-            />
-            <Stat
-              label="Commitment var. (days)"
-              value={formatVariance(variance)}
-              tone={
-                variance == null ? undefined : variance > 0 ? "red" : "green"
-              }
-            />
-            <Stat
-              label="SLA"
-              value={SHEET_SLA_LABEL[sla]}
-              tone={
-                sla === "ON_TIME"
-                  ? "green"
-                  : sla === "LATE" || sla === "OVERDUE"
-                    ? "red"
-                    : undefined
-              }
-            />
-            <Stat
-              label="Completion time (working h)"
-              value={formatDuration(detail.kpis.completion)}
-            />
-            <Stat label="Time logged" value={formatHours(logged)} />
-          </div>
-          <div className="mt-3 flex items-center justify-between gap-2">
-            <span className="text-sm text-muted">Preview link</span>
-            <PreviewLinkCell
-              key={t.previewLink ?? ""}
-              action={setPreviewLink.bind(null, t.id)}
-              link={t.previewLink}
-              canEdit={canEditNotes}
-              taskLabel={`${t.code} · ${t.title}`}
-            />
-          </div>
+          <DeliveryTrio kpis={detail.kpis} assignee={t.assignee.name} />
         </PanelSection>
 
         <PanelSection title="Schedule">
@@ -1443,31 +1390,6 @@ async function TaskPanel({
                 />
               ) : (
                 formatTimeSlot(t.deadlineTime)
-              ),
-            )}
-            {scheduleRow(
-              "Editor committed",
-              canCommit ? (
-                <AutoSubmitDate
-                  action={setCommitment}
-                  hidden={{ id: t.id }}
-                  name="committedDate"
-                  value={t.committedDate ? dateDay(t.committedDate) : ""}
-                  label="Editor committed date"
-                />
-              ) : (
-                formatDate(t.committedDate)
-              ),
-              canCommit ? (
-                <TimeSelect
-                  action={setCommitment}
-                  id={t.id}
-                  name="committedTime"
-                  value={t.committedTime}
-                  label="Editor committed time"
-                />
-              ) : (
-                formatTimeSlot(t.committedTime)
               ),
             )}
             {scheduleRow(
