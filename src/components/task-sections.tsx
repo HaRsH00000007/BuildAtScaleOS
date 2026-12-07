@@ -118,18 +118,19 @@ export function ReviewRounds({ rounds, now }: { rounds: TaskDetail["rounds"]; no
   );
 }
 
-/** Assignee's time · Reviewer's time · First pass, in working hours. */
-export function DeliveryTrio({ kpis }: { kpis: TaskDetail["kpis"] }) {
+/** UI handoff (Tasks.html, task panel): one strip, "With <assignee> (counts for them) · With reviewer · First pass",
+ * in working hours. */
+export function DeliveryTrio({ kpis, assignee }: { kpis: TaskDetail["kpis"]; assignee?: string }) {
   const item = (value: ReactNode, label: string) => (
-    <div>
-      <div className="font-display text-[28px] leading-none text-ink">{value}</div>
-      <div className="mt-1 text-xs text-muted">{label}</div>
+    <div className="flex flex-col">
+      <span className="text-lg font-semibold text-ink">{value}</span>
+      <span className="text-xs text-muted">{label}</span>
     </div>
   );
   return (
-    <div className="grid grid-cols-3 gap-3">
-      {item(hours(kpis.assigneeHours), "Assignee's time (working h)")}
-      {item(hours(kpis.reviewerHours), "Reviewer's time (working h)")}
+    <div className="grid grid-cols-3 gap-2.5">
+      {item(hours(kpis.assigneeHours), assignee ? `With ${assignee.split(" ")[0]} (counts for them)` : "With assignee")}
+      {item(hours(kpis.reviewerHours), "With reviewer")}
       {item(kpis.firstPass == null ? "—" : kpis.firstPass ? "Yes" : "No", "First pass")}
     </div>
   );

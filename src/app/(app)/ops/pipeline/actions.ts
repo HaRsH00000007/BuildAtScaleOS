@@ -154,22 +154,6 @@ export async function setTaskDates(formData: FormData) {
   revalidatePath("/ops/overview");
 }
 
-/** The sheet's "Editor Committed Date / Time": when the editor promises delivery. The assignee or an assigner sets it (A).
- * Each field saves on its own, so the form carries only the one that changed. */
-export async function setCommitment(formData: FormData) {
-  const user = await assertPermission("ops.view");
-  const task = await db.task.findUniqueOrThrow({ where: { id: String(formData.get("id")) } });
-  if (task.assigneeId !== user.id && !(await isTaskAssigner(user, task))) throw new AuthorizationError("Only the assignee or whoever assigned the task can set the committed date");
-  const data: { committedDate?: Date | null; committedTime?: string | null } = {};
-  if (formData.has("committedDate")) {
-    const day = dayField.parse(formData.get("committedDate"));
-    data.committedDate = day ? new Date(`${day}T00:00:00Z`) : null;
-  }
-  if (formData.has("committedTime")) data.committedTime = timeSlot.parse(formData.get("committedTime")) || null;
-  await db.task.update({ where: { id: task.id }, data });
-  refresh();
-}
-
 /** The sheet's "1st Submission Date / Time". Stamped by the first Complete; the assignee or an assigner can correct it (A). */
 export async function setFirstSubmission(formData: FormData) {
   const user = await assertPermission("ops.view");

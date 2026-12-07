@@ -53,7 +53,7 @@ export function formatDayIn(d: Date | null | undefined, timeZone: string): strin
   const [y, m, day] = dayIn(d, timeZone).split("-");
   return `${day}-${m}-${y}`;
 }
-/** Half-hour slots "00:00"…"23:30" for the sheet's time columns (deadline time, editor committed time). */
+/** Half-hour slots "00:00"…"23:30" for the sheet's time columns (deadline time, 1st submission time). */
 export const TIME_SLOTS = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
 /** "18:00" → "6:00 PM"; empty → "—". */
 export function formatTimeSlot(hhmm: string | null | undefined): string {
@@ -164,8 +164,6 @@ export function sheetInstant(date: Date | null | undefined, time: string | null 
 
 export type SheetTask = MetricTask & {
   deadlineTime?: string | null;
-  committedDate?: Date | null;
-  committedTime?: string | null;
   firstSubmittedDate?: Date | null;
   firstSubmittedTime?: string | null;
 };
@@ -205,14 +203,6 @@ export function totalReviewWaitHours(events: { createdAt: Date; fromStatus: Task
   return reviewed ? total : null;
 }
 
-/** Commitment Variance (Days) = (Editor Committed Date & Time − Assigned Deadline Date & Time) / 24 h. Negative = early. */
-export function commitmentVarianceDays(t: SheetTask, timeZone: string): number | null {
-  const committed = sheetInstant(t.committedDate, t.committedTime, timeZone);
-  const due = sheetInstant(t.deadline, t.deadlineTime, timeZone);
-  if (!committed || !due) return null;
-  return (committed.getTime() - due.getTime()) / 86_400_000;
-}
-
 /**
  * The sheet's SLA Delivery Status: On Time if the 1st submission came by the deadline (date & time), Late Completion
  * if after it, Overdue if the deadline passed with no submission yet. Open = not yet due.
@@ -228,8 +218,6 @@ export function sheetSla(t: SheetTask, now: Date, timeZone: string): Sla {
 
 /** 33 → "33.0h". */
 export const formatHoursDecimal = (h: number | null | undefined) => (h == null ? "—" : `${h.toFixed(1)}h`);
-/** -0.75 → "-0.75", 0.0625 → "+0.06". */
-export const formatVariance = (d: number | null | undefined) => (d == null ? "—" : `${d > 0 ? "+" : ""}${d.toFixed(2)}`);
 
 export type PipelineSummary = {
   total: number;

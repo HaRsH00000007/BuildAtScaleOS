@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  commitmentVarianceDays,
   completionPct,
   dueText,
   stageDurations,
   formatDuration,
   formatHoursDecimal,
-  formatVariance,
   netTurnaroundHours,
   normaliseBlockerName,
   pipelineSummary,
@@ -40,11 +38,6 @@ describe("sheet KPI columns (Creatives Task Tracker examples)", () => {
   it("Net Turnaround = 1st submission − assigned", () => {
     expect(formatHoursDecimal(netTurnaroundHours(tsk1, tz))).toBe("33.0h");
     expect(formatHoursDecimal(netTurnaroundHours(tsk3, tz))).toBe("30.0h");
-  });
-  it("Commitment Variance = (committed − deadline) / 24 h, signed", () => {
-    expect(formatVariance(commitmentVarianceDays(tsk1, tz))).toBe("-0.75");
-    expect(formatVariance(commitmentVarianceDays(tsk3, tz))).toBe("+0.06");
-    expect(commitmentVarianceDays(tsk2, tz)).toBeNull();
   });
   it("SLA compares the 1st submission with the deadline date & time", () => {
     expect(sheetSla(tsk1, sheetNow, tz)).toBe("ON_TIME");
