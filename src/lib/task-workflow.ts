@@ -2,6 +2,7 @@ import "server-only";
 import type { Prisma, ReviewOutcome } from "@prisma/client";
 import { AuthorizationError, can, type CurrentUser } from "./auth";
 import { db } from "./db";
+import { confirmDate } from "./deadline-workflow";
 import { workflowEffects } from "./ops-metrics";
 import { getOrgSettings, TIME_ZONE } from "./org";
 import { isTaskAssigner } from "./task-access";
@@ -10,8 +11,8 @@ import { applyAction, completionStatus, elapsedHours, TIMER_STARTS, TIMER_STOPS,
 export type Blocker = { blockerTypeId: string; blockerNote?: string; clientAction?: string };
 
 /** Extra input some actions carry: the blocker for Hold, the round's link and "what changed" for Complete, and the
- * reviewer's feedback for a decision. */
-export type ActionInput = { blocker?: Blocker; link?: string; note?: string; feedback?: string };
+ * reviewer's feedback for a decision; incomplete marks a sent-back round as not a real submission. */
+export type ActionInput = { blocker?: Blocker; link?: string; note?: string; feedback?: string; incomplete?: boolean };
 
 const DECISION: Partial<Record<TaskAction, ReviewOutcome>> = { approve: "APPROVED", reject: "CHANGES", client_review: "CLIENT_REVIEW" };
 
@@ -35,6 +36,7 @@ export async function runTaskAction(user: CurrentUser, taskId: string, action: T
   const task = await db.task.findUniqueOrThrow({ where: { id: taskId } });
   const result = applyAction(task.status, action, await taskRights(user, task));
   if ("error" in result) throw new AuthorizationError(result.error);
+  if (input.incomplete && action !== "reject") throw new AuthorizationError("Only a sent-back round can be marked incomplete");
   const now = new Date();
   const org = action === "complete" ? await getOrgSettings() : null;
   const { blocker } = input;
@@ -73,8 +75,11 @@ export async function runTaskAction(user: CurrentUser, taskId: string, action: T
       data: { taskId: task.id, userId: user.id, kind: "STATUS", action, fromStatus: task.status, toStatus: status, note: blocker?.blockerNote ?? input.feedback },
     });
     if (action === "complete") await openRound(tx, task, user.id, now, status === "COMPLETED", input);
-    const outcome = DECISION[action];
+    const outcome = input.incomplete ? "INCOMPLETE" : DECISION[action];
     if (outcome) await answerRound(tx, task.id, user.id, now, outcome, input.feedback);
+    if (input.incomplete) await uncountSubmission(tx, task.id);
+    // Pressing Start answers an open deadline question with yes.
+    if (action === "start") await confirmDate(tx, task, user.id, now, "confirm_start");
   });
 }
 
@@ -108,4 +113,12 @@ async function answerRound(tx: Prisma.TransactionClient, taskId: string, userId:
       decidedAt: round.decidedAt ?? now,
     },
   });
+}
+
+/** An incomplete round doesn't count toward on-time: if no earlier round was a real submission, the 1st submission is
+ * cleared so the next one stamps it. */
+async function uncountSubmission(tx: Prisma.TransactionClient, taskId: string) {
+  const rounds = await tx.reviewRound.findMany({ where: { taskId }, orderBy: { round: "asc" }, select: { outcome: true } });
+  if (rounds.slice(0, -1).some((r) => r.outcome !== "INCOMPLETE")) return;
+  await tx.task.update({ where: { id: taskId }, data: { firstSubmittedDate: null, firstSubmittedTime: null } });
 }

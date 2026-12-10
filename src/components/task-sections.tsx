@@ -66,6 +66,7 @@ export function stageAside(stages: TaskDetail["stages"]) {
 const OUTCOME: Record<string, { label: string; tone: string }> = {
   APPROVED: { label: "Approved", tone: "text-good" },
   CHANGES: { label: "Changes", tone: "text-bad" },
+  INCOMPLETE: { label: "Incomplete", tone: "text-warn" },
   CLIENT_REVIEW: { label: "With client", tone: "text-warn" },
 };
 

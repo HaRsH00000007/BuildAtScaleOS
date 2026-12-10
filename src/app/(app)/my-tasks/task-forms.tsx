@@ -179,6 +179,7 @@ export function TaskForm({
                   </select>
                 </Field>
               </div>
+              {!task && <p className="-mt-1 text-xs text-muted">Past dates can&rsquo;t be picked. The assignee is asked once to confirm this date or propose another, with a reason.</p>}
               <Field label="Task type" name="taskTypeId" error={err.taskTypeId}>
                 <select id="taskTypeId" name="taskTypeId" defaultValue={task?.taskTypeId ?? ""} className="input">
                   <option value="">General</option>

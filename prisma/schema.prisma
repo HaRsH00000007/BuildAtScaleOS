@@ -377,6 +377,16 @@ model Task {
   notes                String? // the sheet's "Notes / Remarks": running remarks on the work, unlike the fixed description
   assetFormat          String? // one of the AssetFormat names (e.g. "9:16 Short/Reel"), stored as text
   hideFromClientReport Boolean       @default(false)
+  // Deadline agreement (live test, Dec 2026). The assignee is asked once to confirm the deadline; dateAskedAt starts the
+  // one-working-day answer window and is null when there is nothing to confirm (older tasks, own tasks).
+  dateAskedAt          DateTime?
+  dateAgreedAt         DateTime? // when the deadline was agreed: Yes, Start, a decision, or no answer in time
+  proposedDeadline     DateTime? // a later date the assignee asked for, waiting for the creator (calendar date)
+  proposedTime         String? // "HH:MM"
+  proposedReason       String?
+  proposedAt           DateTime? // starts the creator's one-working-day answer window
+  proposalMoreTime     Boolean       @default(false) // asked as "more time" after work started, not as the first answer
+  extensionCount       Int           @default(0) // later dates asked for; shown, not scored
   timeEntries          TimeEntry[]
   events               TaskEvent[]
   reviewRounds         ReviewRound[]
@@ -404,6 +414,7 @@ enum TaskEventKind {
   PRIORITY
   REVIEWER
   BLOCKER
+  DEADLINE // asked, confirmed, proposed, accepted, kept or changed
 }
 
 // History of every change to a task, written by the task workflow. It is the audit trail and the source for review
@@ -428,6 +439,7 @@ enum ReviewOutcome {
   APPROVED
   CHANGES // the reviewer requested changes
   CLIENT_REVIEW // passed on to the client
+  INCOMPLETE // sent back as incomplete: the round doesn't count as the first submission
 }
 
 // One submission for review: what was sent (link, what changed) and the reviewer's answer.

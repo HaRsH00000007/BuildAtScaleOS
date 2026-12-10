@@ -2,6 +2,7 @@ import "server-only";
 import { can, type CurrentUser } from "./auth";
 import { currentWeekStart, reportsToApprove } from "./client-report-data";
 import { db } from "./db";
+import { DEADLINE_FOR_CREATOR, DEADLINE_TEXT, dateState, formatDue } from "./deadline-agreement";
 import { dateDay, dayIn, isOpen, PIPELINE_STATUSES } from "./ops-metrics";
 import { TIME_ZONE } from "./org";
 
@@ -9,7 +10,7 @@ import { TIME_ZONE } from "./org";
 // reviews submitted to me and decisions on my work, @mentions in comments, tasks assigned to me, overdue reminders,
 // reports waiting for approval and locked performance months. Everything newer than User.inboxReadAt is unread.
 
-export type InboxKind = "review" | "mention" | "due" | "report" | "assigned" | "score";
+export type InboxKind = "review" | "mention" | "due" | "report" | "assigned" | "score" | "date";
 export type InboxItem = { key: string; kind: InboxKind; who: string; text: string; at: Date; href: string; unread: boolean };
 
 const WINDOW_DAYS = 30;
@@ -34,7 +35,7 @@ export async function loadInbox(user: CurrentUser, now = new Date()): Promise<In
   const me = await db.user.findUnique({ where: { id: user.id }, select: { inboxReadAt: true } });
   const readAt = me?.inboxReadAt ?? null;
 
-  const [submitted, decided, mentions, assigned, overdue, snapshots, reports] = await Promise.all([
+  const [submitted, decided, mentions, assigned, overdue, snapshots, reports, dateEvents] = await Promise.all([
     db.reviewRound.findMany({
       where: { submittedAt: { gte: since }, submittedById: { not: user.id }, task: { OR: [{ reviewerId: user.id }, { reviewerId: null, assignedById: user.id }] } },
       select: { id: true, round: true, submittedAt: true, submittedBy: { select: { name: true } }, task: { select: { code: true, title: true } } },
@@ -55,7 +56,7 @@ export async function loadInbox(user: CurrentUser, now = new Date()): Promise<In
     }),
     db.task.findMany({
       where: { assigneeId: user.id, assignedById: { not: user.id }, assignedDate: { gte: since } },
-      select: { id: true, code: true, title: true, deadline: true, assignedDate: true, assignedBy: { select: { name: true } } },
+      select: { id: true, code: true, title: true, deadline: true, deadlineTime: true, assignedDate: true, dateAskedAt: true, dateAgreedAt: true, proposedAt: true, assignedBy: { select: { name: true } } },
       orderBy: { assignedDate: "desc" },
       take: LIMIT,
     }),
@@ -67,6 +68,18 @@ export async function loadInbox(user: CurrentUser, now = new Date()): Promise<In
     }),
     db.performanceSnapshot.findMany({ where: { userId: user.id, lockedAt: { gte: since } }, select: { id: true, month: true, score: true, tier: true, lockedAt: true } }),
     can(user, "clients.manage") ? reportsToApprove(now) : Promise.resolve(0),
+    // Deadline agreement: the creator hears the assignee's answers, the assignee hears the creator's.
+    db.taskEvent.findMany({
+      where: {
+        kind: "DEADLINE",
+        createdAt: { gte: since },
+        userId: { not: user.id },
+        OR: [{ action: { in: DEADLINE_FOR_CREATOR }, task: { assignedById: user.id } }, { action: { notIn: DEADLINE_FOR_CREATOR }, task: { assigneeId: user.id } }],
+      },
+      select: { id: true, action: true, note: true, createdAt: true, user: { select: { name: true } }, task: { select: { code: true, title: true } } },
+      orderBy: { createdAt: "desc" },
+      take: LIMIT,
+    }),
   ]);
 
   const items: Omit<InboxItem, "unread">[] = [];
@@ -79,12 +92,34 @@ export async function loadInbox(user: CurrentUser, now = new Date()): Promise<In
       at: r.submittedAt,
       href: taskHref(r.task.code),
     });
-  const OUTCOME = { APPROVED: "approved", CHANGES: "requested changes on", CLIENT_REVIEW: "sent to client review:" } as const;
+  const OUTCOME = { APPROVED: "approved", CHANGES: "requested changes on", CLIENT_REVIEW: "sent to client review:", INCOMPLETE: "marked incomplete:" } as const;
   for (const r of decided)
     items.push({ key: `dec-${r.id}`, kind: "review", who: r.decidedBy?.name ?? "A reviewer", text: `${OUTCOME[r.outcome!]} ${r.task.title}`, at: r.decidedAt!, href: taskHref(r.task.code) });
   for (const c of mentions) items.push({ key: `men-${c.id}`, kind: "mention", who: c.user.name, text: `mentioned you on ${c.task.title}: "${quote(c.body)}"`, at: c.createdAt, href: taskHref(c.task.code) });
-  for (const t of assigned)
-    items.push({ key: `asg-${t.id}`, kind: "assigned", who: t.assignedBy.name, text: `assigned you ${t.title}${t.deadline ? ` (due ${shortDay(t.deadline)})` : ""}`, at: t.assignedDate, href: taskHref(t.code) });
+  for (const t of assigned) {
+    const asking = dateState(t) === "ask";
+    items.push({
+      key: `asg-${t.id}`,
+      kind: asking ? "date" : "assigned",
+      who: t.assignedBy.name,
+      text: asking ? `assigned you ${t.title}, due ${formatDue(t.deadline, t.deadlineTime)}. Confirm the date or propose another` : `assigned you ${t.title}${t.deadline ? ` (due ${shortDay(t.deadline)})` : ""}`,
+      at: t.assignedDate,
+      href: taskHref(t.code),
+    });
+  }
+  for (const e of dateEvents) {
+    const auto = e.action?.startsWith("auto_");
+    items.push({
+      key: `date-${e.id}`,
+      kind: "date",
+      who: auto ? "Deadline" : e.user.name,
+      text: auto
+        ? `${e.task.title}: ${e.action === "auto_confirm" ? `${e.user.name} didn't answer, so the deadline counts as confirmed` : `no answer within a working day, so ${e.note} was accepted`}`
+        : `${DEADLINE_TEXT[e.action ?? ""] ?? "changed the deadline"} on ${e.task.title}${e.note ? `: ${e.note}` : ""}`,
+      at: e.createdAt,
+      href: taskHref(e.task.code),
+    });
+  }
   const remindAt = reminderTime(now);
   const today = dayIn(now, TIME_ZONE);
   for (const t of overdue) {

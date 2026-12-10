@@ -11,6 +11,8 @@ import { getPriorityLabels } from "@/lib/priority-labels";
 import { TIME_ZONE } from "@/lib/org";
 import { isTaskAssigner } from "@/lib/task-access";
 import { runTaskAction } from "@/lib/task-workflow";
+import { formatDue } from "@/lib/deadline-agreement";
+import { answerYes, deadlineChanged, decideDate, proposeDate } from "@/lib/deadline-workflow";
 import { elapsedHours, type TaskAction, type TaskStatus } from "@/lib/tasks";
 
 /** Statuses in which the panel can hand a task to someone else. */
@@ -126,7 +128,11 @@ export async function setDeadlineTime(formData: FormData) {
   const time = timeSlot.parse(formData.get("deadlineTime") ?? "");
   const task = await db.task.findUniqueOrThrow({ where: { id: String(formData.get("id")) } });
   if (!(await isTaskAssigner(user, task))) throw new AuthorizationError("Only whoever assigned the task or a project manager can change its deadline");
-  await db.task.update({ where: { id: task.id }, data: { deadlineTime: time || null } });
+  if ((time || null) === task.deadlineTime) return;
+  await db.$transaction(async (tx) => {
+    await tx.task.update({ where: { id: task.id }, data: { deadlineTime: time || null } });
+    await deadlineChanged(tx, task, user.id, formatDue(task.deadline, time || null), new Date());
+  });
   refresh();
 }
 
@@ -148,25 +154,15 @@ export async function setTaskDates(formData: FormData) {
     const day = dayField.parse(formData.get("deadline"));
     data.deadline = day ? new Date(`${day}T00:00:00Z`) : null; // calendar date, like elsewhere
   }
+  if (data.deadline !== undefined && (data.deadline?.getTime() ?? null) === (task.deadline?.getTime() ?? null)) delete data.deadline;
   if (!Object.keys(data).length) return;
-  await db.task.update({ where: { id: task.id }, data });
+  await db.$transaction(async (tx) => {
+    await tx.task.update({ where: { id: task.id }, data });
+    // A new deadline: asked again while in Backlog, otherwise applied and the assignee told (deadline agreement).
+    if (data.deadline !== undefined) await deadlineChanged(tx, task, user.id, formatDue(data.deadline, task.deadlineTime), new Date());
+  });
   refresh();
   revalidatePath("/ops/overview");
-}
-
-/** The sheet's "1st Submission Date / Time". Stamped by the first Complete; the assignee or an assigner can correct it (A). */
-export async function setFirstSubmission(formData: FormData) {
-  const user = await assertPermission("ops.view");
-  const task = await db.task.findUniqueOrThrow({ where: { id: String(formData.get("id")) } });
-  if (task.assigneeId !== user.id && !(await isTaskAssigner(user, task))) throw new AuthorizationError("Only the assignee or whoever assigned the task can change the submission date");
-  const data: { firstSubmittedDate?: Date | null; firstSubmittedTime?: string | null } = {};
-  if (formData.has("firstSubmittedDate")) {
-    const day = dayField.parse(formData.get("firstSubmittedDate"));
-    data.firstSubmittedDate = day ? new Date(`${day}T00:00:00Z`) : null;
-  }
-  if (formData.has("firstSubmittedTime")) data.firstSubmittedTime = timeSlot.parse(formData.get("firstSubmittedTime")) || null;
-  await db.task.update({ where: { id: task.id }, data });
-  refresh();
 }
 
 const previewLink = z.union([z.literal(""), z.string().trim().url("Enter a full link, starting with https://").max(2000)]);
@@ -263,8 +259,13 @@ const decisionSchema = z
   .object({
     decision: z.enum(["approve", "reject", "client_review"], { errorMap: () => ({ message: "Choose a decision" }) }),
     feedback: z.string().max(2000, "Keep it under 2000 characters").optional(),
+    incomplete: z
+      .string()
+      .optional()
+      .transform((v) => v === "on"),
   })
-  .refine((d) => d.decision !== "reject" || !!d.feedback, { path: ["feedback"], message: "Say what needs to change" });
+  .refine((d) => d.decision !== "reject" || !!d.feedback, { path: ["feedback"], message: "Say what needs to change" })
+  .refine((d) => !d.incomplete || d.decision === "reject", { path: ["incomplete"], message: "An incomplete version can't be approved or sent to the client. Untick it, or press Request changes." });
 
 /** The reviewer's answer to the latest round: Approve, Request changes (feedback required) or Send to client review. */
 export async function decideReview(taskId: string, _: ActionState, formData: FormData): Promise<ActionState> {
@@ -272,7 +273,7 @@ export async function decideReview(taskId: string, _: ActionState, formData: For
     const user = await assertPermission("ops.view");
     const parsed = decisionSchema.safeParse(formObject(formData));
     if (!parsed.success) return fromZod(parsed.error);
-    await runTaskAction(user, taskId, parsed.data.decision, { feedback: parsed.data.feedback });
+    await runTaskAction(user, taskId, parsed.data.decision, { feedback: parsed.data.feedback, incomplete: parsed.data.incomplete });
   } catch (err) {
     return toActionError(err);
   }
@@ -294,5 +295,53 @@ export async function addComment(taskId: string, _: ActionState, formData: FormD
   }
   refresh();
   revalidatePath(`/my-tasks/${taskId}`);
+  return {};
+}
+
+// ── Deadline agreement (live test, Dec 2026) ─────────────────────────────────────────────────────────────────────
+
+/** The assignee's Yes to "Can you deliver by …?". */
+export async function confirmDeadline(formData: FormData) {
+  const user = await assertPermission("ops.view");
+  await answerYes(user, String(formData.get("id")));
+  refresh();
+  revalidatePath("/home");
+}
+
+const dateRequestSchema = z.object({
+  day: z.string({ required_error: "Pick a date and a time." }).min(1, "Pick a date and a time."),
+  time: z.string({ required_error: "Pick a date and a time." }).min(1, "Pick a date and a time."),
+  reason: z.string().max(500, "Keep the reason under 500 characters").optional(),
+});
+
+/** Propose another date (the first answer) or, with more=1, ask for more time after starting. */
+export async function requestDate(taskId: string, more: boolean, _: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const user = await assertPermission("ops.view");
+    const parsed = dateRequestSchema.safeParse(formObject(formData));
+    if (!parsed.success) return { error: parsed.error.issues[0].message };
+    const res = await proposeDate(user, taskId, { day: parsed.data.day, time: parsed.data.time, reason: parsed.data.reason ?? "" }, more);
+    if (res) return res;
+  } catch (err) {
+    return toActionError(err);
+  }
+  refresh();
+  revalidatePath("/home");
+  return {};
+}
+
+/** The creator's one answer to a requested date: Accept or Keep, with an optional note. */
+export async function answerDateRequest(taskId: string, _: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const user = await assertPermission("ops.view");
+    const choice = z.enum(["accept", "keep"]).safeParse(formData.get("choice"));
+    if (!choice.success) return { error: "Accept the new date or keep the current one." };
+    const note = String(formData.get("note") ?? "").slice(0, 500);
+    await decideDate(user, taskId, choice.data === "accept", note);
+  } catch (err) {
+    return toActionError(err);
+  }
+  refresh();
+  revalidatePath("/home");
   return {};
 }

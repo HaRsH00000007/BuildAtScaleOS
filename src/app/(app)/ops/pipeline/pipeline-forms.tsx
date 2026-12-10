@@ -303,6 +303,14 @@ export function ReviewDecisionForm({
       <Field label="Feedback (required to request changes)" name="feedback" error={state.fieldErrors?.feedback}>
         <textarea id="feedback" name="feedback" rows={2} maxLength={2000} placeholder="What should change, or a note for the record" className="input" />
       </Field>
+      <label className="flex cursor-pointer items-start gap-2.5 text-sm text-ink">
+        <input type="checkbox" name="incomplete" className="mt-0.5 size-4 accent-ink" />
+        <span>
+          This version is incomplete
+          <span className="block text-xs text-muted">It doesn&rsquo;t count as the first submission for on-time. Use with Request changes.</span>
+        </span>
+      </label>
+      {state.fieldErrors?.incomplete && <p className="text-xs text-bad">{state.fieldErrors.incomplete[0]}</p>}
       {state.error && !state.fieldErrors && <p className="text-xs text-bad">{state.error}</p>}
       <div className="flex flex-wrap gap-2">
         <button type="submit" name="decision" value="approve" disabled={pending} className={buttonClass("primary")}>

@@ -63,6 +63,10 @@ import {
   type TaskStatus,
 } from "@/lib/tasks";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
+import { answerBy, canAskMoreTime, dateState, dayValue, formatDue, formatInstant, shortDue } from "@/lib/deadline-agreement";
+import { canDecideDate } from "@/lib/deadline-workflow";
+import { loadWorkCalendar } from "@/lib/work-calendar";
+import { DateDecision, DateQuestion, DateRequestForm, DateStrip, TaskMenu, type MenuItem } from "./deadline-forms";
 import { createTask } from "../../my-tasks/actions";
 import { TaskForm } from "../../my-tasks/task-forms";
 import { getPriorityLabels } from "@/lib/priority-labels";
@@ -71,8 +75,10 @@ import {
   blockTask,
   decideReview,
   moveTask,
+  answerDateRequest,
+  confirmDeadline,
+  requestDate,
   setDeadlineTime,
-  setFirstSubmission,
   setPreviewLink,
   setAssignee,
   setPriority,
@@ -946,6 +952,7 @@ export default async function TasksPage({
           user={user}
           taskKey={params.task}
           blockMode={params.block === "1"}
+          formMode={params.form}
           closeHref={href(base)}
           panelHref={(o) => href({ ...base, task: params.task, ...o })}
           people={people}
@@ -1019,6 +1026,7 @@ async function TaskPanel({
   user,
   taskKey,
   blockMode,
+  formMode,
   closeHref,
   panelHref,
   people,
@@ -1027,6 +1035,7 @@ async function TaskPanel({
   user: CurrentUser;
   taskKey: string;
   blockMode: boolean;
+  formMode?: string;
   closeHref: string;
   panelHref: (o: Record<string, string | undefined>) => string;
   people: { id: string; name: string }[];
@@ -1052,10 +1061,27 @@ async function TaskPanel({
   });
   if (!t) return null;
   const now = new Date();
-  const [r, detail] = await Promise.all([
+  const [r, detail, cal, decider] = await Promise.all([
     taskRights(user, t),
     loadTaskDetail(t, now),
+    loadWorkCalendar(),
+    canDecideDate(user, t),
   ]);
+  // Deadline agreement (live test, Dec 2026): the question, a waiting request, and Ask for more time.
+  const ask = dateState(t);
+  const dueFull = formatDue(t.deadline, t.deadlineTime);
+  const today = dayIn(now, TIME_ZONE);
+  const asking = ask === "ask" && r.isAssignee;
+  const deciding = ask === "requested" && decider;
+  const moreTime = r.isAssignee && !r.isAssigner && canAskMoreTime(t, now, TIME_ZONE);
+  const askingMore = moreTime && formMode === "more";
+  const menu: MenuItem[] = [];
+  if (moreTime) menu.push({ label: "Ask for more time", note: `${t.assignedBy.name} answers once, before the deadline`, href: panelHref({ form: "more" }) });
+  const dueNotes: string[] = [];
+  if (ask === "ask" && !r.isAssignee) dueNotes.push(`Waiting for ${t.assignee.name} to confirm`);
+  if (ask === "requested" && r.isAssignee) dueNotes.push(`You asked for ${shortDue(t.proposedDeadline!)} · waiting for ${t.assignedBy.name}`);
+  if (ask === "requested" && !r.isAssignee && !decider) dueNotes.push(`${t.assignee.name} asked for ${shortDue(t.proposedDeadline!)} · waiting for ${t.assignedBy.name}`);
+  if (t.extensionCount) dueNotes.push(t.extensionCount === 1 ? "1 extension request" : `${t.extensionCount} extension requests`);
   const actions = allowedActions(t.status, r);
   const due = dueText(
     { ...t, blockerName: t.blockerType?.name },
@@ -1065,7 +1091,6 @@ async function TaskPanel({
   const canEditBlocker =
     t.status === "ON_HOLD" && (r.isAssignee || r.isAssigner);
   const canEditNotes = r.isAssignee || r.isAssigner || r.isReviewer;
-  const canCommit = r.isAssignee || r.isAssigner;
   const blocking = blockMode && actions.includes("hold");
   const canSubmit = actions.includes("complete");
   const canDecide = actions.includes("approve");
@@ -1113,6 +1138,7 @@ async function TaskPanel({
             </h2>
           </div>
           <div className="flex shrink-0 gap-1.5">
+            <TaskMenu items={menu} />
             <CopyLinkButton path={`/ops/pipeline?task=${t.code}`} />
             <Link
               href={closeHref}
@@ -1201,7 +1227,7 @@ async function TaskPanel({
           {fact(
             "Due",
             <span className="flex flex-wrap items-center gap-2">
-              {t.deadline ? shortDay(t.deadline) : "No due date"}
+              {t.deadline ? dueFull : "No due date"}
               {t.deadline && (
                 <span
                   className={cx(
@@ -1212,6 +1238,11 @@ async function TaskPanel({
                   {due.label}
                 </span>
               )}
+              {dueNotes.length > 0 && (
+                <span className="w-full text-xs text-muted">
+                  {dueNotes.join(" · ")}
+                </span>
+              )}
             </span>,
           )}
           {fact(
@@ -1220,6 +1251,50 @@ async function TaskPanel({
               "—",
           )}
         </dl>
+
+        {asking && (
+          <DateStrip>
+            <DateQuestion
+              id={t.id}
+              due={dueFull}
+              yesBy={formatInstant(answerBy(cal, t.assigneeId, t.dateAskedAt!), TIME_ZONE)}
+              confirm={confirmDeadline}
+              request={requestDate.bind(null, t.id, false)}
+              creator={t.assignedBy.name}
+              today={today}
+              defaultDay={dayValue(t.deadline)}
+            />
+          </DateStrip>
+        )}
+        {deciding && (
+          <DateStrip>
+            <DateDecision
+              who={t.assignee.name}
+              proposed={formatDue(t.proposedDeadline, t.proposedTime)}
+              proposedShort={shortDue(t.proposedDeadline!)}
+              current={dueFull}
+              currentShort={t.deadline ? shortDue(t.deadline) : "no date"}
+              reason={t.proposedReason}
+              more={t.proposalMoreTime}
+              autoBy={formatInstant(answerBy(cal, t.assignedById, t.proposedAt!), TIME_ZONE)}
+              action={answerDateRequest.bind(null, t.id)}
+            />
+          </DateStrip>
+        )}
+        {askingMore && (
+          <DateStrip>
+            <DateRequestForm
+              title="Ask for more time"
+              action={requestDate.bind(null, t.id, true)}
+              creator={t.assignedBy.name}
+              today={today}
+              defaultDay={dayValue(t.deadline)}
+            />
+            <Link href={panelHref({})} scroll={false} className="mt-2 inline-block text-xs text-muted underline underline-offset-2">
+              Cancel
+            </Link>
+          </DateStrip>
+        )}
 
         {t.description && (
           <p className="border-t border-line-soft px-5 py-4 text-sm whitespace-pre-line text-ink">
@@ -1398,30 +1473,8 @@ async function TaskPanel({
             )}
             {scheduleRow(
               "1st submission",
-              canCommit ? (
-                <AutoSubmitDate
-                  action={setFirstSubmission}
-                  hidden={{ id: t.id }}
-                  name="firstSubmittedDate"
-                  value={
-                    t.firstSubmittedDate ? dateDay(t.firstSubmittedDate) : ""
-                  }
-                  label="1st submission date"
-                />
-              ) : (
-                formatDate(t.firstSubmittedDate)
-              ),
-              canCommit ? (
-                <TimeSelect
-                  action={setFirstSubmission}
-                  id={t.id}
-                  name="firstSubmittedTime"
-                  value={t.firstSubmittedTime}
-                  label="1st submission time"
-                />
-              ) : (
-                formatTimeSlot(t.firstSubmittedTime)
-              ),
+              formatDate(t.firstSubmittedDate),
+              <span className="text-muted">{formatTimeSlot(t.firstSubmittedTime)}</span>,
             )}
           </div>
         </PanelSection>

@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "./db";
+import { DEADLINE_TEXT } from "./deadline-agreement";
 import { firstSubmissionAt, stageDurations, totalReviewWaitHours, turnaroundHours, type SheetTask, type StageTime } from "./ops-metrics";
 import { TIME_ZONE } from "./org";
 import type { TaskStatus } from "./tasks";
@@ -50,7 +51,7 @@ export async function loadTaskDetail(task: DetailTask, now: Date) {
   const netTurnaround = firstSub ? workingHours(cal, task.assigneeId, task.assignedDate, firstSub) : null;
   const completion = turnaroundHours(task) == null ? null : workingHours(cal, task.assigneeId, task.startDate ?? task.assignedDate, task.completedDate!);
   const decided = rounds.filter((r) => r.decidedAt);
-  const firstPass = decided.length === 0 ? null : task.revisionCount === 0 && decided[0]!.outcome !== "CHANGES";
+  const firstPass = decided.length === 0 ? null : task.revisionCount === 0 && decided[0]!.outcome !== "CHANGES" && decided[0]!.outcome !== "INCOMPLETE";
 
   const activity: ActivityItem[] = [
     ...events.map((e) => ({
@@ -58,8 +59,17 @@ export async function loadTaskDetail(task: DetailTask, now: Date) {
       at: e.createdAt,
       who: e.user.name,
       kind: "event" as const,
-      text: e.kind === "STATUS" ? (ACTION_TEXT[e.action ?? ""] ?? e.action ?? "changed it") : e.kind === "PRIORITY" ? `changed the priority (${e.note})` : e.kind === "REVIEWER" ? (e.note ?? "changed the reviewer") : `updated the blocker: ${e.note}`,
-      note: e.kind === "STATUS" ? e.note : null,
+      text:
+        e.kind === "STATUS"
+          ? (ACTION_TEXT[e.action ?? ""] ?? e.action ?? "changed it")
+          : e.kind === "DEADLINE"
+            ? (DEADLINE_TEXT[e.action ?? ""] ?? "changed the deadline")
+            : e.kind === "PRIORITY"
+              ? `changed the priority (${e.note})`
+              : e.kind === "REVIEWER"
+                ? (e.note ?? "changed the reviewer")
+                : `updated the blocker: ${e.note}`,
+      note: e.kind === "STATUS" || e.kind === "DEADLINE" ? e.note : null,
     })),
     ...comments.map((c) => ({ id: c.id, at: c.createdAt, who: c.user.name, kind: "comment" as const, text: c.body })),
   ].sort((a, b) => b.at.getTime() - a.at.getTime());

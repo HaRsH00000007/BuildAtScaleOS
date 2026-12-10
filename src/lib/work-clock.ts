@@ -129,6 +129,23 @@ export function workingHours(cal: WorkCalendar, userId: string | null, a: Date, 
   return ms / 3_600_000;
 }
 
+/** The instant a person's clock has run `hours` working hours after `from` (null = the org's standard clock). */
+export function afterWorkingHours(cal: WorkCalendar, userId: string | null, from: Date, hours: number): Date {
+  let left = hours * 3_600_000;
+  const start = from.getTime();
+  let day = addDays(dayOf(from, cal.timeZone), -1);
+  for (let guard = 0; guard < 3700; guard++, day = addDays(day, 1)) {
+    for (const w of windowsOn(cal, userId, day)) {
+      const s = Math.max(start, wallMs(day, w.start, cal.timeZone));
+      const e = wallMs(day, w.end, cal.timeZone);
+      if (e <= s) continue;
+      if (e - s >= left) return new Date(s + left);
+      left -= e - s;
+    }
+  }
+  return new Date(start + hours * 3_600_000);
+}
+
 /** Working days from `from` to `to` inclusive (the org's days: no Sundays, no holidays). */
 export function countWorkingDays(cal: WorkCalendar, from: string, to: string): number {
   let n = 0;

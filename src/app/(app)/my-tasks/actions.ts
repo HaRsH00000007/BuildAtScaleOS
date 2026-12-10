@@ -13,6 +13,7 @@ import { canViewProject } from "@/lib/projects";
 import { isTaskAssigner } from "@/lib/task-access";
 import { canDeleteTask, canEditTask, canReassignTask, LOGGABLE, type TaskAction } from "@/lib/tasks";
 import { runTaskAction } from "@/lib/task-workflow";
+import { askFields } from "@/lib/deadline-workflow";
 
 async function signedIn() {
   const user = await getCurrentUser();
@@ -119,7 +120,14 @@ export async function createTask(_: ActionState, formData: FormData): Promise<Ac
     const blocker = blockerId ? await db.blockerType.findUnique({ where: { id: blockerId }, select: { id: true } }) : null;
     if (blockerId && !blocker) return fieldError("blockerTypeId", "Choose a blocker from the list");
     created = await db.task.create({
-      data: { ...taskData(parsed.data), assetFormat: checked.assetFormat, assignedById: user.id, ...(blocker ? { status: "ON_HOLD" as const, blockerTypeId: blocker.id } : {}) },
+      data: {
+        ...taskData(parsed.data),
+        assetFormat: checked.assetFormat,
+        assignedById: user.id,
+        // The assignee is asked once to confirm the date (unless they assigned it to themselves).
+        ...askFields({ assigneeId: parsed.data.assigneeId, assignedById: user.id }, new Date()),
+        ...(blocker ? { status: "ON_HOLD" as const, blockerTypeId: blocker.id } : {}),
+      },
       select: { id: true, code: true, projectId: true },
     });
     await addToProject(created.projectId, [parsed.data.assigneeId, parsed.data.reviewerId]);

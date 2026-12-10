@@ -15,6 +15,10 @@ import { FilterForm } from "../ops/pipeline/pipeline-forms";
 import { InboxBell } from "@/components/mobile-nav";
 import { unreadCount } from "@/lib/inbox";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
+import { answerBy, dayValue, formatDue, formatInstant, shortDue } from "@/lib/deadline-agreement";
+import { loadWorkCalendar } from "@/lib/work-calendar";
+import { answerDateRequest, confirmDeadline, requestDate } from "../ops/pipeline/actions";
+import { DateDecision, DateQuestion } from "../ops/pipeline/deadline-forms";
 
 // Home (UI handoff: Main.html). Just me / Everyone; Month, Client and Project filters; four key numbers; My day (or
 // Team queue); At risk; the leaderboard (rank and score only); project health. Every row opens the task or project.
@@ -262,6 +266,8 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
         <span className="hidden text-xs text-subtle md:inline">Numbers, queue and leaderboard update with these filters</span>
       </FilterForm>
 
+      <ConfirmDates userId={user.id} today={today} />
+
       <section aria-label="Key numbers" className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {kpis.map((k) => (
           <Link key={k.label} href={k.href} className="rounded-2xl border border-line bg-surface px-4 py-3 hover:border-ink md:px-5 md:py-4">
@@ -431,5 +437,82 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
         </Link>
       </p>
     </div>
+  );
+}
+
+/** Confirm dates (UI handoff, Main.html): deadlines waiting for my Yes, and dates my assignees asked for. */
+async function ConfirmDates({ userId, today }: { userId: string; today: string }) {
+  const select = {
+    id: true,
+    code: true,
+    title: true,
+    deadline: true,
+    deadlineTime: true,
+    dateAskedAt: true,
+    assigneeId: true,
+    assignedById: true,
+    proposedDeadline: true,
+    proposedTime: true,
+    proposedReason: true,
+    proposedAt: true,
+    proposalMoreTime: true,
+    assignee: { select: { name: true } },
+    assignedBy: { select: { name: true } },
+    project: { select: { name: true } },
+  } as const;
+  const [asks, requests] = await Promise.all([
+    db.task.findMany({ where: { assigneeId: userId, dateAskedAt: { not: null }, dateAgreedAt: null, proposedAt: null, status: { notIn: ["COMPLETED", "DECLINED"] } }, select, orderBy: { deadline: "asc" }, take: 10 }),
+    db.task.findMany({ where: { assignedById: userId, assigneeId: { not: userId }, proposedAt: { not: null }, status: { notIn: ["COMPLETED", "DECLINED"] } }, select, orderBy: { proposedAt: "asc" }, take: 10 }),
+  ]);
+  if (!asks.length && !requests.length) return null;
+  const cal = await loadWorkCalendar();
+  const sub = [asks.length ? `${asks.length} to confirm` : "", requests.length ? `${requests.length} ${requests.length === 1 ? "request" : "requests"} to answer` : ""].filter(Boolean).join(" · ");
+  return (
+    <section aria-labelledby="dates-h" className="mb-5 overflow-hidden rounded-2xl border border-line bg-sunken/70">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5 pt-4 pb-3">
+        <h2 id="dates-h" className="text-base font-semibold text-ink">
+          Confirm dates
+        </h2>
+        <span className="text-[13px] text-muted">{sub} · one answer each</span>
+      </div>
+      {asks.map((t) => (
+        <div key={t.id} className="flex flex-col gap-2 border-t border-line px-5 py-3">
+          <Link href={`/ops/pipeline?task=${t.code}&month=all`} className="text-sm font-medium text-ink hover:underline">
+            {t.title}
+          </Link>
+          <span className="text-xs text-muted">
+            {t.assignedBy.name} assigned it · {t.project.name}
+          </span>
+          <DateQuestion
+            id={t.id}
+            due={formatDue(t.deadline, t.deadlineTime)}
+            yesBy={formatInstant(answerBy(cal, t.assigneeId, t.dateAskedAt!), TIME_ZONE)}
+            confirm={confirmDeadline}
+            request={requestDate.bind(null, t.id, false)}
+            creator={t.assignedBy.name}
+            today={today}
+            defaultDay={dayValue(t.deadline)}
+          />
+        </div>
+      ))}
+      {requests.map((t) => (
+        <div key={t.id} className="flex flex-col gap-2 border-t border-line px-5 py-3">
+          <Link href={`/ops/pipeline?task=${t.code}&month=all&scope=all`} className="text-sm font-medium text-ink hover:underline">
+            {t.title}
+          </Link>
+          <DateDecision
+            who={t.assignee.name}
+            proposed={formatDue(t.proposedDeadline, t.proposedTime)}
+            proposedShort={shortDue(t.proposedDeadline!)}
+            current={formatDue(t.deadline, t.deadlineTime)}
+            currentShort={t.deadline ? shortDue(t.deadline) : "no date"}
+            reason={t.proposedReason}
+            more={t.proposalMoreTime}
+            autoBy={formatInstant(answerBy(cal, t.assignedById, t.proposedAt!), TIME_ZONE)}
+            action={answerDateRequest.bind(null, t.id)}
+          />
+        </div>
+      ))}
+    </section>
   );
 }
