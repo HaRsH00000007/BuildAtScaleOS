@@ -8,7 +8,7 @@ import { db } from "@/lib/db";
 import { computeFinancials, formatINR, isMonthScoped } from "@/lib/finance";
 import { formatPct, monthLabel } from "@/lib/format";
 import { BILLING_LABEL } from "@/lib/labels";
-import { completionPct, dueText, isOpen, PIPELINE_STATUS_LABEL, PIPELINE_STATUSES, sheetSla, dayIn, dateDay, type DueTone } from "@/lib/ops-metrics";
+import { completionPct, dueText, isOpen, isOverdue, PIPELINE_STATUS_LABEL, PIPELINE_STATUSES, sheetSla, dayIn, dateDay, type DueTone } from "@/lib/ops-metrics";
 import { PORTFOLIO_STATUS_LABEL } from "@/lib/ops-portfolio";
 import { TIME_ZONE } from "@/lib/org";
 import { canManageProject, canSeeProjectFinance, canViewProject, loadFinanceTotals } from "@/lib/projects";
@@ -87,7 +87,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const done = counted.filter((t) => t.status === "COMPLETED");
   const open = counted.filter((t) => t.status !== "COMPLETED");
   const pct = completionPct(project.tasks);
-  const overdue = project.tasks.filter((t) => isOpen(t.status) && t.deadline && dateDay(t.deadline) < today).length;
+  const overdue = project.tasks.filter((t) => isOverdue(t, now, TIME_ZONE)).length;
   let onTime = 0;
   let late = 0;
   for (const t of project.tasks) {

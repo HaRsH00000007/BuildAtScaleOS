@@ -6,7 +6,8 @@ import { z } from "zod";
 import { AuthorizationError, getCurrentUser, type CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formObject, fromZod, toActionError, type ActionState } from "@/lib/actions";
-import { PRIORITIES, TIME_SLOTS } from "@/lib/ops-metrics";
+import { PRIORITIES, sheetInstant, TIME_SLOTS } from "@/lib/ops-metrics";
+import { TIME_ZONE } from "@/lib/org";
 import { cleanName, findOrCreateAssetFormat, NEW_OPTION } from "@/lib/list-options";
 import { canViewProject } from "@/lib/projects";
 import { isTaskAssigner } from "@/lib/task-access";
@@ -107,6 +108,10 @@ export async function createTask(_: ActionState, formData: FormData): Promise<Ac
     const user = await signedIn();
     const parsed = taskSchema.safeParse(formObject(formData));
     if (!parsed.success) return fromZod(parsed.error);
+    // A new task needs a due date and time, and not one already past (live test, Dec 2026).
+    if (!parsed.data.deadline) return fieldError("deadline", "Pick a due date and a time.");
+    if (!parsed.data.deadlineTime) return fieldError("deadlineTime", "Pick a due date and a time.");
+    if (sheetInstant(parsed.data.deadline, parsed.data.deadlineTime, TIME_ZONE)! <= new Date()) return fieldError("deadline", "Pick today or a later date, and a time that hasn't passed.");
     const checked = await checkTaskInput(user, parsed.data);
     if (!("assetFormat" in checked)) return checked;
     // A blocker picked on the form creates the task On hold, with that reason (UI handoff: More options › Blocker).

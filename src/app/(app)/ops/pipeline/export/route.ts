@@ -2,7 +2,7 @@ import { can, getCurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getPriorityLabels } from "@/lib/priority-labels";
 import { formatDate, monthLabel } from "@/lib/format";
-import { formatDayIn, formatDuration, PIPELINE_STATUS_LABEL, reviewWait, SLA_LABEL, slaStatus, taskMonth, turnaroundHours, urgencyColumn } from "@/lib/ops-metrics";
+import { formatDayIn, isOverdue, formatDuration, PIPELINE_STATUS_LABEL, reviewWait, SLA_LABEL, slaStatus, taskMonth, turnaroundHours, urgencyColumn } from "@/lib/ops-metrics";
 import { PIPELINE_SORTS, pipelineWhere, readPipelineFilters } from "@/lib/ops-pipeline";
 import { dayIn } from "@/lib/ops-metrics";
 import { TIME_ZONE } from "@/lib/org";
@@ -33,7 +33,7 @@ export async function GET(request: Request) {
   const now = new Date();
   const priorityLabel = await getPriorityLabels();
   // Same Just me / Everyone scope and chip as the screen.
-  const tasks = applyChips(all, f.scope, f.chip, user.id, dayIn(now, TIME_ZONE)).shown;
+  const tasks = applyChips(f.overdue ? all.filter((t) => isOverdue(t, now, TIME_ZONE)) : all, f.scope, f.chip, user.id, now, TIME_ZONE).shown;
   // The sheet's 20 columns in its order, then fields the sheet does not have.
   const header = ["Task ID", "Task Name", "Project Name", "Client", "Assignee", "Priority", "Start Date", "Due Date", "Completed Date", "Status", "Task Completion Time", "Notes / Remarks", "SLA Delivery Status", "Month", "Urgency", "Blocker Category", "Reviewer", "Revision Count", "Under Review Date", "Review Wait Time", "Blocker Note", "Client Action", "Reopen Count", "Asset Format", "Preview Link", "Hidden From Client Report"];
   const lines = [header.join(",")];

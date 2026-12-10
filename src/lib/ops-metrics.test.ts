@@ -160,6 +160,11 @@ describe("summary and completion", () => {
 
 describe("workflow effects", () => {
   const t0 = at("2026-10-25T10:00:00+05:30");
+  it("counts submitting straight from Backlog as starting, at the assignment", () => {
+    const assigned = at("2026-10-20T10:00:00Z");
+    expect(workflowEffects("complete", { status: "PIPELINE", startDate: null, assignedDate: assigned }, "PENDING_APPROVAL", t0)).toMatchObject({ startDate: assigned });
+    expect(workflowEffects("complete", { status: "IN_PROGRESS", startDate: t0, assignedDate: assigned }, "PENDING_APPROVAL", t0)).not.toHaveProperty("startDate");
+  });
   it("stamps the first start only", () => {
     expect(workflowEffects("start", { status: "PIPELINE", startDate: null }, "IN_PROGRESS", t0)).toEqual({ startDate: t0 });
     expect(workflowEffects("resume", { status: "REJECTED", startDate: at("2026-10-20T10:00:00Z") }, "IN_PROGRESS", t0)).toEqual({});
@@ -222,8 +227,13 @@ describe("UI handoff: due text and time in each stage", () => {
       { status: "PENDING_APPROVAL", hours: 6 },
       { status: "REJECTED", hours: 24 },
     ]);
-    // Approved work stops the clock.
-    expect(stageDurations({ assignedDate: assigned, status: "COMPLETED" }, [ev("2026-11-10T10:00:00Z", "PIPELINE", "COMPLETED")], at("2026-11-20T00:00:00Z"))).toEqual([{ status: "PIPELINE", hours: 1 }]);
+    // Approved work stops the clock. Closed straight from Backlog, that stretch was the work: it counts as In Progress.
+    expect(stageDurations({ assignedDate: assigned, status: "COMPLETED" }, [ev("2026-11-10T10:00:00Z", "PIPELINE", "COMPLETED")], at("2026-11-20T00:00:00Z"))).toEqual([{ status: "IN_PROGRESS", hours: 1 }]);
+    // Submitted straight from Backlog (live test, Dec 2026): the time since assignment is the assignee's.
+    expect(stageDurations({ assignedDate: assigned, status: "PENDING_APPROVAL" }, [ev("2026-11-10T15:00:00Z", "PIPELINE", "PENDING_APPROVAL")], at("2026-11-10T17:00:00Z"))).toEqual([
+      { status: "IN_PROGRESS", hours: 6 },
+      { status: "PENDING_APPROVAL", hours: 2 },
+    ]);
   });
 
   it("counts Under Review then Client Review as one review wait", () => {

@@ -84,8 +84,8 @@ export function pipelineWhere(f: PipelineFilters, { withStatus = true } = {}): P
   if (f.priority) and.push({ priority: f.priority });
   if (f.blocker) and.push({ blockerTypeId: f.blocker });
   if (withStatus && f.status) and.push({ status: f.status });
-  // Overdue = still with the assignee and past the due day (same rule as slaStatus for open tasks).
-  if (withStatus && f.overdue) and.push({ status: { in: PIPELINE_STATUSES.filter(isOpen) }, deadline: { lt: todayUtc() } });
+  // Overdue: still with the assignee and due by today. The page then keeps those past the deadline time (isOverdue).
+  if (withStatus && f.overdue) and.push({ status: { in: PIPELINE_STATUSES.filter(isOpen) }, deadline: { lte: todayUtc() } });
   return { AND: and };
 }
 

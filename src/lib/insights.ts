@@ -1,7 +1,7 @@
 // Pipeline insights (UI handoff: Insights.html). Pure: the page passes tasks with their status history, the month and
 // "now". Backlog, oldest open work and workload describe the pipeline right now; review wait, revisions, on-time and
 // time per stage cover the chosen month (tasks due in it; for time per stage, tasks approved in it).
-import { dateDay, dayIn, sheetSla, stageDurations, taskMonth, totalReviewWaitHours, type SheetTask } from "./ops-metrics";
+import { dateDay, dayIn, isOverdue, sheetSla, stageDurations, taskMonth, totalReviewWaitHours, type SheetTask } from "./ops-metrics";
 import { ACTIVE_STATUSES, WORKLOAD_FREE_TASKS } from "./performance";
 import type { TaskStatus } from "./tasks";
 import { taskSpan, type WorkCalendar } from "./work-clock";
@@ -73,7 +73,7 @@ export function insights(tasks: InsightTask[], month: string | "all", now: Date,
     .map((t) => ({
       task: t,
       daysOpen: Math.max(0, daysBetween(dayIn(t.assignedDate, timeZone), today)),
-      overdue: !!t.deadline && dateDay(t.deadline) < today,
+      overdue: isOverdue(t, now, timeZone),
     }));
 
   const load = people

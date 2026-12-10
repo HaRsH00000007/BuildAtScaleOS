@@ -41,6 +41,7 @@ import {
   type DueTone,
   type Priority,
   type Sla,
+  isOverdue,
 } from "@/lib/ops-metrics";
 import {
   monthOptions,
@@ -333,7 +334,7 @@ export default async function TasksPage({
   const now = new Date();
   const today = dayIn(now, TIME_ZONE);
 
-  const [loaded, clients, projects, people, blockerTypes] = await Promise.all([
+  const [found, clients, projects, people, blockerTypes] = await Promise.all([
     db.task.findMany({
       where: pipelineWhere(f),
       orderBy: PIPELINE_SORTS[f.sort]!.orderBy,
@@ -362,12 +363,15 @@ export default async function TasksPage({
     }),
     listBlockerTypes(),
   ]);
+  // The overdue filter loads everything due up to today; the deadline time decides here.
+  const loaded = f.overdue ? found.filter((t) => isOverdue(t, now, TIME_ZONE)) : found;
   const { counts, shown: tasks } = applyChips(
     loaded,
     f.scope,
     f.chip,
     user.id,
-    today,
+    now,
+    TIME_ZONE,
   );
   const summary = pipelineSummary(
     loaded.filter((t) => inScope(f.scope, undefined, t, user.id)),
