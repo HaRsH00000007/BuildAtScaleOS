@@ -187,7 +187,7 @@ export default async function OpsOverviewPage({ searchParams }: { searchParams: 
           <SlaBreakdown onTime={summary.onTime} late={summary.late} overdue={summary.overdueOpen} />
         </Card>
 
-        <Card title="Project health" actions={<span className="text-xs text-slate-500">{rows.length} projects</span>}>
+        <Card title="Project health" actions={<span className="text-xs text-slate-500">{rows.length} {rows.length === 1 ? "project" : "projects"}</span>}>
           {rows.length === 0 ? (
             <p className="py-6 text-center text-sm text-slate-500">No projects in this period.</p>
           ) : (

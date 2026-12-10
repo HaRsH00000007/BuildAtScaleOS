@@ -62,9 +62,10 @@ export function weekLabel(weekStart: string): string {
   return a.split(" ")[1] === b.split(" ")[1] ? `${a.split(" ")[0]} to ${b}` : `${a} to ${b}`;
 }
 
-/** The Friday 6 PM the draft was ready, as "Fri 13 Nov, 6:00 PM". */
+/** The Friday 6 PM the draft was ready, as "13 Nov 2026, 6:00 PM" (the one date format). */
 export function draftedLabel(weekStart: string): string {
-  return `Fri ${short(addDays(weekStart, DRAFT_DAY))}, 6:00 PM`;
+  const fri = addDays(weekStart, DRAFT_DAY);
+  return `${short(fri)} ${fri.slice(0, 4)}, 6:00 PM`;
 }
 
 /** Tasks the report shows: not hidden from client reports (unless added back) and not left out. */

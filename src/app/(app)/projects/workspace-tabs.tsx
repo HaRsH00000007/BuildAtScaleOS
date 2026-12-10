@@ -2,45 +2,35 @@ import Link from "next/link";
 import type { Prisma } from "@prisma/client";
 import { Donut } from "@/components/charts";
 import { InlineAction } from "@/components/forms";
-import { Avatar, Badge, Card, cx, EmptyState, LinkButton, Stat } from "@/components/ui";
+import { Avatar, Badge, Card, cx, EmptyState, Stat } from "@/components/ui";
 import { db } from "@/lib/db";
 import { formatINR, isMonthScoped, type BillingType } from "@/lib/finance";
-import { formatDate, formatHours, monthLabel, monthRange } from "@/lib/format";
+import { formatDate, monthLabel, monthRange } from "@/lib/format";
 import { FINANCE_KIND_LABEL, TASK_STATUS_LABEL } from "@/lib/labels";
 import { todayUtc } from "@/lib/org";
-import { projectHealth, STATUS_COLOR, statusBreakdown } from "@/lib/project-health";
+import { STATUS_COLOR, statusBreakdown } from "@/lib/project-health";
 import type { ProjectStatus } from "@/lib/ops-portfolio";
 import { withParams } from "@/lib/url";
 import { isVoid } from "@/lib/ops-metrics";
-import { AutoSubmitSelect } from "../ops/pipeline/pipeline-forms";
 import { addMember, deleteFinanceEntry, deleteProjectFile, removeMember } from "./actions";
-import { setTaskWorkstream } from "./workspace-actions";
 import { FinanceEntryForm, InvoiceUploadForm, ProjectValueForm } from "./workspace-forms";
 
 // Workspace tabs (Harmony order): Overview, Tasks, Files, Members, Deliverables, Expenses, Notes, Invoices.
 // Overview, Tasks, Members, Expenses and Invoices work on real data; Files, Deliverables and Notes are not part of
 // BuildAtScaleOS yet and say so. Review feedback (Nov 2026): Discussion was removed (the team talks in WhatsApp groups,
 // and a second place for messages gets missed); Invoices keeps uploaded copies of the invoices sent to the client.
-export const TABS = ["overview", "tasks", "files", "members", "deliverables", "expenses", "notes", "invoices"] as const;
+// Files, Deliverables, Notes, Workstreams and Tasks were removed (live test, Dec 2026): placeholders, or a repeat of
+// Tasks. The project's tasks open on Tasks, filtered to the project.
+export const TABS = ["overview", "members", "expenses", "invoices"] as const;
 export type Tab = (typeof TABS)[number];
 /** Tabs that belong to project profitability, hidden while it is switched off (deploy.ts). */
 export const FINANCE_TABS: Tab[] = ["expenses", "invoices"];
 export const TAB_LABEL: Record<Tab, string> = {
   overview: "Overview",
-  tasks: "Tasks",
-  files: "Files",
   members: "Members",
-  deliverables: "Deliverables",
   expenses: "Expenses",
-  notes: "Notes",
   invoices: "Invoices",
 };
-export const PLACEHOLDER_TABS: Partial<Record<Tab, string>> = {
-  files: "Share files and folders with the project team.",
-  deliverables: "Track what you promised the client, with due dates and approvals.",
-  notes: "Keep project notes and checklists everyone on the project can see.",
-};
-
 const OPEN: Prisma.EnumTaskStatusFilter = { notIn: ["COMPLETED", "DECLINED", "CANCELLED"] };
 const DAY = 86_400_000;
 
@@ -48,54 +38,22 @@ type OverviewProject = { id: string; status: ProjectStatus; startDate: Date; end
 
 export async function OverviewTab({ project, month }: { project: OverviewProject; month: string }) {
   const today = todayUtc();
-  const { start, end } = monthRange(month);
-  const [counts, overdue, dueSoon, monthHours, lifetimeHours] = await Promise.all([
+  const [counts, overdue, dueSoon] = await Promise.all([
     db.task.groupBy({ by: ["status"], where: { projectId: project.id }, _count: { _all: true } }),
     db.task.count({ where: { projectId: project.id, status: OPEN, deadline: { lt: today } } }),
     db.task.count({ where: { projectId: project.id, status: OPEN, deadline: { gte: today, lt: new Date(today.getTime() + 7 * DAY) } } }),
-    db.timeEntry.aggregate({ where: { projectId: project.id, date: { gte: start, lt: end } }, _sum: { hours: true } }),
-    db.timeEntry.aggregate({ where: { projectId: project.id }, _sum: { hours: true } }),
   ]);
   const c = counts.map((x) => ({ status: x.status, count: x._count._all }));
-  const health = projectHealth({ status: project.status, startDate: project.startDate, endDate: project.endDate, counts: c, overdueTasks: overdue, now: today });
   const breakdown = statusBreakdown(c);
   const open = breakdown.rows.filter((r) => r.status !== "COMPLETED" && !isVoid(r.status)).reduce((s, r) => s + r.count, 0);
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card title={<span className="text-lg">Project Health</span>}>
-          <div className="flex flex-wrap items-center gap-5">
-            <Donut
-              label={`${Math.round(health.completionPct)}% of tasks completed`}
-              slices={[
-                { label: "Completed", value: health.completed, color: health.tone === "red" ? "#f43f5e" : health.tone === "amber" ? "#f59e0b" : "#2584fc" },
-                { label: "Not completed", value: health.total - health.completed, color: "#27272a" },
-              ]}
-            >
-              <span className="font-display text-2xl font-bold text-ink">{Math.round(health.completionPct)}%</span>
-            </Donut>
-            <div className="min-w-0 flex-1 space-y-2 text-sm">
-              <Badge tone={health.tone}>{health.label}</Badge>
-              <div className="font-bold text-ink">
-                {health.completed} / {health.total} tasks completed
-              </div>
-              <div className="text-slate-600">
-                {health.elapsedPct == null ? "No target due date set" : `${Math.round(health.elapsedPct)}% of the timeline has passed`}
-                <div className="text-xs text-slate-500">
-                  {formatDate(project.startDate)} → {formatDate(project.endDate)}
-                </div>
-              </div>
-              <div className="text-slate-600">{formatHours(Number(lifetimeHours._sum.hours ?? 0))} logged in total</div>
-            </div>
-          </div>
-          <p className="mt-3 text-xs text-slate-500">Health compares task completion with time passed. Declined tasks are not counted.</p>
-        </Card>
-
+      <div className="grid gap-4">
         <Card title={<span className="text-lg">Tasks Status</span>}>
           {breakdown.total === 0 ? (
             <EmptyState title="No tasks yet">
-              <Link href={`/my-tasks/new?projectId=${project.id}`} className="text-brand-600 underline">
+              <Link href={`/ops/pipeline?new=1&projectId=${project.id}`} className="text-brand-600 underline">
                 Add the first task
               </Link>
             </EmptyState>
@@ -123,7 +81,7 @@ export async function OverviewTab({ project, month }: { project: OverviewProject
         <Stat label="Open tasks" value={open} />
         <Stat label="Overdue tasks" value={overdue} tone={overdue > 0 ? "red" : undefined} />
         <Stat label="Due in the next 7 days" value={dueSoon} />
-        <Stat label={`Hours logged in ${monthLabel(month)}`} value={formatHours(Number(monthHours._sum.hours ?? 0))} />
+        <Stat label="All tasks" value={<Link href={`/ops/pipeline?project=${project.id}&month=all&scope=all`} className="underline underline-offset-2">Open in Tasks</Link>} />
       </div>
 
       {project.description && (
@@ -132,96 +90,6 @@ export async function OverviewTab({ project, month }: { project: OverviewProject
         </Card>
       )}
     </div>
-  );
-}
-
-export async function TasksTab({
-  projectId,
-  workstreams,
-  workstreamId,
-  manage,
-  params,
-}: {
-  projectId: string;
-  workstreams: { id: string; name: string }[];
-  workstreamId?: string;
-  manage: boolean;
-  params: Record<string, string | undefined>;
-}) {
-  const active = workstreams.find((w) => w.id === workstreamId);
-  const tasks = await db.task.findMany({
-    where: { projectId, ...(active ? { workstreamId: active.id } : {}) },
-    orderBy: [{ deadline: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }],
-    include: { assignee: { select: { name: true } }, workstream: { select: { name: true } } },
-  });
-  return (
-    <Card
-      title={active ? `Tasks in ${active.name} (${tasks.length})` : `Tasks (${tasks.length})`}
-      actions={
-        <div className="flex flex-wrap gap-2">
-          {active && (
-            <Link href={withParams(`/projects/${projectId}`, params, { ws: undefined })} className="self-center text-xs text-slate-500 underline">
-              Show all tasks
-            </Link>
-          )}
-          <LinkButton href={`/ops/pipeline?project=${projectId}&month=all`} variant="secondary" size="sm">
-            Open in Task Pipeline
-          </LinkButton>
-          <LinkButton href={`/my-tasks/new?projectId=${projectId}`} size="sm">
-            + New task
-          </LinkButton>
-        </div>
-      }
-    >
-      {tasks.length === 0 ? (
-        <EmptyState title={active ? "No tasks in this workstream yet" : "No tasks yet"}>{active ? "Move tasks here from the Workstream column." : "Create the first task for this project."}</EmptyState>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-sm">
-            <thead className="border-b border-cream-200 text-left text-xs text-slate-500">
-              <tr>
-                <th className="py-2 pr-3 font-medium">Task</th>
-                <th className="pr-3 font-medium">Assignee</th>
-                <th className="pr-3 font-medium">Due</th>
-                <th className="pr-3 font-medium">Status</th>
-                <th className="font-medium">Workstream</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-cream-200">
-              {tasks.map((t) => (
-                <tr key={t.id}>
-                  <td className="py-2 pr-3">
-                    <span className="mr-2 font-mono text-xs text-slate-400">{t.code}</span>
-                    <Link href={`/my-tasks/${t.id}`} className="hover:underline">
-                      {t.title}
-                    </Link>
-                  </td>
-                  <td className="pr-3 whitespace-nowrap text-slate-600">{t.assignee.name}</td>
-                  <td className="pr-3 whitespace-nowrap text-slate-600">{formatDate(t.deadline)}</td>
-                  <td className="pr-3">
-                    <Badge tone={t.status === "COMPLETED" ? "green" : t.status === "REJECTED" ? "red" : t.status === "IN_PROGRESS" ? "amber" : "slate"}>{TASK_STATUS_LABEL[t.status]}</Badge>
-                  </td>
-                  <td>
-                    {manage && workstreams.length > 0 ? (
-                      <AutoSubmitSelect
-                        action={setTaskWorkstream}
-                        hidden={{ taskId: t.id }}
-                        name="workstreamId"
-                        value={t.workstreamId ?? ""}
-                        label={`Workstream of ${t.code}`}
-                        options={[{ value: "", label: "—" }, ...workstreams.map((w) => ({ value: w.id, label: w.name }))]}
-                      />
-                    ) : (
-                      <span className="text-slate-500">{t.workstream?.name ?? "—"}</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Card>
   );
 }
 
@@ -426,16 +294,5 @@ export async function InvoicesTab({ projectId, showFinance }: { projectId: strin
       )}
       <InvoiceUploadForm projectId={projectId} />
     </Card>
-  );
-}
-
-export function PlaceholderTab({ tab }: { tab: Tab }) {
-  return (
-    <div className="rounded-2xl border border-dashed border-cream-200 bg-white p-10 text-center">
-      <div className="font-display text-lg font-bold text-ink">{TAB_LABEL[tab]} isn&apos;t in BuildAtScaleOS yet</div>
-      <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
-        In Harmony this tab lets you {PLACEHOLDER_TABS[tab]!.charAt(0).toLowerCase() + PLACEHOLDER_TABS[tab]!.slice(1)} Nothing is stored here yet, so nothing is shown.
-      </p>
-    </div>
   );
 }

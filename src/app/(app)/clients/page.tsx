@@ -22,7 +22,7 @@ const PROJECT_STATUS: Record<string, { label: string; tone: "green" | "amber" | 
   CANCELLED: { label: "Cancelled", tone: "slate" },
   ARCHIVED: { label: "Archived", tone: "slate" },
 };
-const shortDay = (d: Date | null) => (d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "—");
+const shortDay = (d: Date | null) => (d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "—");
 const badge = (name: string, code: string | null) => code ?? name.replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase();
 
 export default async function ClientsProjectsPage({ searchParams }: { searchParams: SearchParams }) {
@@ -199,7 +199,7 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium text-ink">{c.name}</span>
                           <span className="block text-xs text-muted">
-                            {projectsOf(c.id).length} projects · {stats.open} open tasks
+                            {projectsOf(c.id).length} {projectsOf(c.id).length === 1 ? "project" : "projects"} · {stats.open} open {stats.open === 1 ? "task" : "tasks"}
                           </span>
                         </span>
                         {stats.waiting > 0 && <span className="shrink-0 text-[11px] font-semibold text-warn">Needs client</span>}

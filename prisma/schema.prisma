@@ -128,10 +128,11 @@ model DepartmentManager {
 }
 
 model TaskType {
-  id           String     @id @default(cuid())
+  id           String      @id @default(cuid())
   name         String
-  departmentId String
-  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  // One flat list (live test, Dec 2026). Older types keep their department; new ones have none.
+  departmentId String?
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   tasks        Task[]
 
   @@unique([departmentId, name])

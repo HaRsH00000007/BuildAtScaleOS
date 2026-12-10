@@ -58,8 +58,7 @@ export const dateDay = (d: Date) => d.toISOString().slice(0, 10);
 /** An instant shown as its calendar day in the org's time zone, dd-mm-yyyy (dates like deadlines use formatDate). */
 export function formatDayIn(d: Date | null | undefined, timeZone: string): string {
   if (!d) return "—";
-  const [y, m, day] = dayIn(d, timeZone).split("-");
-  return `${day}-${m}-${y}`;
+  return new Date(`${dayIn(d, timeZone)}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 /** Half-hour slots "00:00"…"23:30" for the sheet's time columns (deadline time, 1st submission time). */
 export const TIME_SLOTS = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
@@ -326,7 +325,7 @@ export type DueTone = "red" | "amber" | "ink" | "grey" | "green";
 export type DueText = { label: string; tone: DueTone };
 
 /**
- * The handoff's due column: Overdue (2d), Due today, Critical (1d) for the next two days, Approaching (5d) within five,
+ * The handoff's due column: Overdue (2d), Due today, Due in 1d for the next two days, Approaching (5d) within five,
  * On track (9d) after that; Blocked · reason while on hold; Done on time / Done 1d late once approved.
  * Done, overdue and on-time all use the deadline date and time (dueAt, isOverdue, sheetSla).
  */
@@ -346,7 +345,8 @@ export function dueText(t: SheetTask & { blockerName?: string | null }, now: Dat
   if (left < 0) return { label: `Overdue (${-left}d)`, tone: "red" };
   if (isOverdue(t, now, timeZone)) return { label: "Overdue (today)", tone: "red" };
   if (left === 0) return { label: "Due today", tone: "amber" };
-  if (left <= 2) return { label: `Critical (${left}d)`, tone: "amber" };
+  // "Due in 2d", not "Critical": that clashed with the Critical priority (live test, Dec 2026).
+  if (left <= 2) return { label: `Due in ${left}d`, tone: "amber" };
   if (left <= 5) return { label: `Approaching (${left}d)`, tone: "ink" };
   return { label: `On track (${left}d)`, tone: "grey" };
 }

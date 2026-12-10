@@ -97,24 +97,6 @@ export async function updateBlocker(taskId: string, _: ActionState, formData: Fo
   return {};
 }
 
-const notesSchema = z.object({ notes: z.string().max(2000, "Keep notes under 2000 characters").optional() });
-
-/** The sheet's Notes / Remarks. The assignee, whoever assigned the task, or its reviewer can edit them (A). */
-export async function updateNotes(taskId: string, _: ActionState, formData: FormData): Promise<ActionState> {
-  try {
-    const user = await assertPermission("ops.view");
-    const task = await db.task.findUniqueOrThrow({ where: { id: taskId } });
-    if (task.assigneeId !== user.id && task.reviewerId !== user.id && !(await isTaskAssigner(user, task))) throw new AuthorizationError("Only the assignee, the reviewer or whoever assigned the task can edit its notes");
-    const parsed = notesSchema.safeParse(formObject(formData));
-    if (!parsed.success) return fromZod(parsed.error);
-    await db.task.update({ where: { id: taskId }, data: { notes: parsed.data.notes?.trim() || null } });
-  } catch (err) {
-    return toActionError(err);
-  }
-  refresh();
-  return {};
-}
-
 export async function setPriority(formData: FormData) {
   const user = await assertPermission("ops.view");
   const priority = z.enum(PRIORITIES as [string, ...string[]]).parse(formData.get("priority")) as (typeof PRIORITIES)[number];

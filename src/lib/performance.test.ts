@@ -83,7 +83,7 @@ describe("balanced appraisal score (UI handoff)", () => {
   });
 
   it("names tiers at 85, 70 and 50", () => {
-    expect([90, 85, 84.9, 70, 50, 49.9].map(tierFor)).toEqual(["Tier 1", "Tier 1", "Tier 2", "Tier 2", "Tier 3", "Tier 4"]);
+    expect([90, 85, 84.9, 70, 50, 49.9].map(tierFor)).toEqual(["Tier 1", "Tier 1", "Tier 2", "Tier 2", "Tier 3", "Needs improvement"]);
   });
 
   it("ranks the leaderboard by score and leaves out people with nothing due", () => {

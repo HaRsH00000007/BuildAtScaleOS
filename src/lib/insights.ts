@@ -64,7 +64,7 @@ export function insights(tasks: InsightTask[], month: string | "all", now: Date,
       const cur = sums.get(s.status) ?? { hours: 0, n: 0 };
       sums.set(s.status, { hours: cur.hours + s.hours, n: cur.n + 1 });
     }
-  const stageDays = BACKLOG_STAGES.filter((s) => sums.has(s)).map((s) => ({ status: s, days: sums.get(s)!.hours / sums.get(s)!.n / dayHours }));
+  const stageDays = BACKLOG_STAGES.filter((s) => sums.has(s)).map((s) => ({ status: s, days: sums.get(s)!.hours / sums.get(s)!.n / dayHours, hours: sums.get(s)!.hours / sums.get(s)!.n }));
   const slowest = stageDays.reduce<(typeof stageDays)[number] | null>((m, s) => (!m || s.days > m.days ? s : m), null);
 
   const oldest = [...open]

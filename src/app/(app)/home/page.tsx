@@ -9,7 +9,7 @@ import { monthOptions } from "@/lib/ops-pipeline";
 import { ON_TIME_TARGET } from "@/lib/ops-overview";
 import { TIME_ZONE } from "@/lib/org";
 import { offToday, restoreReviewersAfterLeave } from "@/lib/leave";
-import { monthScore } from "@/lib/performance";
+import { monthScore, tierShort } from "@/lib/performance";
 import { activeByPerson, liveMonth, loadReviewItems, loadScoreTasks, lockFinishedMonths, monthBoard, SCORE_TASK_SELECT } from "@/lib/performance-data";
 import { FilterForm } from "../ops/pipeline/pipeline-forms";
 import { InboxBell } from "@/components/mobile-nav";
@@ -386,7 +386,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
                         {p.name}
                         {p.userId === user.id ? " (you)" : ""}
                       </span>
-                      <span className="block text-xs text-muted">{p.tier}</span>
+                      <span className="block text-xs text-muted">{tierShort(p.tier)}</span>
                     </span>
                     <span className="font-display text-[22px] leading-none text-ink">{p.score.toFixed(1)}</span>
                   </li>

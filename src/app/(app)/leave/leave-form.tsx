@@ -14,7 +14,7 @@ import { addWorkingDays, emptyCalendar, formatClock, hoursOn, leaveDays, parseHm
 type Task = { id: string; code: string; title: string; due: string };
 type Person = { id: string; name: string; open: number };
 
-const fmt = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const fmt = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const seg = (on: boolean) => cx("h-9 flex-1 rounded-full px-3 text-[13px] font-medium whitespace-nowrap", on ? "bg-ink text-on-dark" : "text-muted hover:text-ink");
 const inputClass = "h-11 w-full rounded-[10px] border border-line bg-field px-3 text-sm text-ink outline-none focus:border-ink";
 const labelClass = "flex flex-col gap-1.5 text-[13px] text-muted";

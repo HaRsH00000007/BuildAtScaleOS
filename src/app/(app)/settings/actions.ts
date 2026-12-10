@@ -14,7 +14,6 @@ import { PRIORITY_NAME_MAX } from "@/lib/priority-labels";
 
 const orgSchema = z.object({
   name: z.string({ required_error: "Name is required" }).min(2, "At least 2 characters").max(80),
-  taskApprovalRequired: z.enum(["on"]).optional(),
 });
 
 export async function saveOrgSettings(_: ActionState, formData: FormData): Promise<ActionState> {
@@ -24,7 +23,7 @@ export async function saveOrgSettings(_: ActionState, formData: FormData): Promi
     if (!parsed.success) return fromZod(parsed.error);
     const data = {
       name: parsed.data.name,
-      taskApprovalRequired: parsed.data.taskApprovalRequired === "on",
+      taskApprovalRequired: true, // always on: the toggle was removed (live test, Dec 2026)
       autoApproveTasks: false, // removed (review feedback): every submission waits for its reviewer
     };
     await db.orgSettings.upsert({ where: { id: "org" }, create: { id: "org", ...data }, update: data });

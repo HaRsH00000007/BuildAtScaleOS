@@ -202,8 +202,8 @@ export async function offToday(now = new Date()) {
   return rows.map((r) => ({ name: r.user.name, part: partOfDay(leaveSpanOf(r)) }));
 }
 
-/** "Thu, 19 Nov 2026" (with the year: live test, Dec 2026) */
-export const fmtDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+/** "19 Nov 2026": the one date format, with the year (live test, Dec 2026). */
+export const fmtDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 /** The part of the day a single-day half day covers: "10 AM to 2 PM", "morning" (older requests); "" for whole days. */
 export function partOfDay(l: LeaveDates): string {
   if (l.from !== l.to || l.half === "FULL") return "";

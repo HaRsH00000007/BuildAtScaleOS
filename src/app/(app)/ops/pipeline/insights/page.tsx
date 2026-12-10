@@ -14,7 +14,7 @@ import { loadWorkCalendar } from "@/lib/work-calendar";
 import { FilterForm } from "../pipeline-forms";
 
 // Pipeline insights (UI handoff: Insights.html): where work piles up and which stage is slowest. Month, Client and
-// Team filters; four numbers; backlog by stage; average days in each stage; oldest open work; workload per person.
+// Team filters; four numbers; backlog by stage; average hours in each stage; oldest open work; workload per person.
 
 const selectClass = "h-9 rounded-[10px] border border-line bg-field px-2.5 text-[13px] text-ink outline-none hover:border-ink focus:border-ink";
 const STAGE_BAR: Partial<Record<string, string>> = { REJECTED: "bg-low", ON_HOLD: "bg-low" };
@@ -183,7 +183,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Sea
 
         <section aria-labelledby="st-h" className="min-w-0 rounded-2xl border border-line bg-surface p-5">
           <h2 id="st-h" className="mb-4 text-[22px] text-ink">
-            Average working days in each stage <span className="text-xs font-normal text-muted">· tasks approved {monthName}</span>
+            Average working hours in each stage <span className="text-xs font-normal text-muted">· tasks approved {monthName}</span>
           </h2>
           {data.stageDays.length === 0 ? (
             <p className="text-sm text-muted">No task was approved {monthName} yet.</p>
@@ -196,13 +196,13 @@ export default async function InsightsPage({ searchParams }: { searchParams: Sea
                     <span className="h-2.5 rounded-full bg-sunken">
                       <span className={cx("block h-full rounded-full", s.status === data.slowest?.status ? "bg-ink" : "bg-subtle")} style={{ width: `${(s.days / stageMax) * 100}%` }} />
                     </span>
-                    <span className="text-right text-sm font-semibold text-ink tabular-nums">{s.days.toFixed(1)} d</span>
+                    <span className="text-right text-sm font-semibold text-ink tabular-nums">{s.hours.toFixed(1)} h</span>
                   </div>
                 ))}
               </div>
               {data.slowest && (
                 <p className="mt-4 text-[13px] text-muted">
-                  <b className="font-semibold text-ink">{PIPELINE_STATUS_LABEL[data.slowest.status]}</b> is the slowest stage, at {data.slowest.days.toFixed(1)} working days on average across {data.closedCount} approved task
+                  <b className="font-semibold text-ink">{PIPELINE_STATUS_LABEL[data.slowest.status]}</b> is the slowest stage, at {data.slowest.hours.toFixed(1)} working hours on average across {data.closedCount} approved task
                   {data.closedCount === 1 ? "" : "s"}.
                 </p>
               )}

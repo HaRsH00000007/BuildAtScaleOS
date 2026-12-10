@@ -21,7 +21,7 @@ export async function taskFormOptions(user: CurrentUser) {
         members: { orderBy: [{ role: "desc" }, { user: { name: "asc" } }], select: { role: true, user: { select: { id: true, name: true } } } },
       },
     }),
-    db.taskType.findMany({ orderBy: [{ department: { name: "asc" } }, { name: "asc" }], include: { department: { select: { name: true } } } }),
+    db.taskType.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.assetFormat.findMany({ orderBy: { createdAt: "asc" }, select: { name: true } }),
     listBlockerTypes(),
     db.user.findMany({ where: { status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
@@ -35,7 +35,7 @@ export async function taskFormOptions(user: CurrentUser) {
       leadId: p.members.find((m) => m.role === "MANAGER")?.user.id ?? null,
       members: p.members.map((m) => m.user),
     })),
-    taskTypes: taskTypes.map((t) => ({ id: t.id, name: t.name, department: t.department.name })),
+    taskTypes: taskTypes.map((t) => ({ id: t.id, name: t.name })),
     assetFormats: assetFormats.map((a) => a.name),
     blockerTypes,
     // Only admins add to the shared lists (live test, Dec 2026: members' "test format" entries ended up in them).

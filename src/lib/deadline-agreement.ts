@@ -75,7 +75,8 @@ export function judgeDate(t: Pick<AgreementTask, "deadline" | "deadlineTime">, i
 /** "Fri 20 Nov, 6:00 PM" (no time: just the day). */
 export function formatDue(date: Date | null | undefined, time: string | null | undefined): string {
   if (!date) return "no due date";
-  const day = date.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).replace(",", "");
+  // "8 Dec 2026, 6:30 PM": the one date format (live test, Dec 2026).
+  const day = date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   return time ? `${day}, ${clock(time)}` : day;
 }
 
@@ -86,7 +87,7 @@ export function clock(hm: string): string {
 }
 
 /** "20 Nov". */
-export const shortDue = (date: Date) => date.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+export const shortDue = (date: Date) => date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 /** The day input value for a stored calendar date. */
 export const dayValue = (d: Date | null | undefined) => (d ? dateDay(d) : "");

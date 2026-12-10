@@ -2,7 +2,7 @@ import { can, requirePermission } from "@/lib/auth";
 import { cx, LinkButton } from "@/components/ui";
 import { db } from "@/lib/db";
 import { monthLabel } from "@/lib/format";
-import { lockDayLabel, SCORE_TARGET, TIER_NAME } from "@/lib/performance";
+import { lockDayLabel, SCORE_TARGET, tierLabel, tierShort } from "@/lib/performance";
 import { activeByPerson, liveMonth, loadScoreTasks, lockFinishedMonths, monthBoard, pickableMonths, scoreHistory } from "@/lib/performance-data";
 import { readParams, type SearchParams } from "@/lib/url";
 import { FilterForm } from "../ops/pipeline/pipeline-forms";
@@ -105,7 +105,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
             <span className="font-display mt-3 text-[88px] leading-none">{row.score.toFixed(1)}</span>
             <span className="mt-3 flex flex-wrap items-center gap-2 text-[13px]">
               <span className="rounded-full bg-on-dark px-2.5 py-0.5 font-medium text-ink">
-                {row.tier} · {TIER_NAME[row.tier]}
+                {tierLabel(row.tier)}
               </span>
               {rank >= 0 && (
                 <span className="text-on-dark-muted">
@@ -214,7 +214,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                 <tr key={s.month} className={cx("border-t border-line-soft align-top", s.month === month && "bg-selected")}>
                   <td className="px-3 py-3 pl-6 text-ink">{longMonth(s.month)}</td>
                   <td className="px-3 py-3 text-ink tabular-nums">{s.score.toFixed(1)}</td>
-                  <td className="px-3 py-3 text-muted">{s.tier}</td>
+                  <td className="px-3 py-3 text-muted">{tierShort(s.tier)}</td>
                   <td className="px-3 py-3 text-muted tabular-nums">
                     {s.done}/{s.counted}
                   </td>

@@ -1,4 +1,5 @@
 import "server-only";
+import { tierShort } from "./performance";
 import { can, type CurrentUser } from "./auth";
 import { currentWeekStart, reportsToApprove } from "./client-report-data";
 import { db } from "./db";
@@ -16,7 +17,7 @@ export type InboxItem = { key: string; kind: InboxKind; who: string; text: strin
 const WINDOW_DAYS = 30;
 const LIMIT = 40;
 const taskHref = (code: string) => `/ops/pipeline?task=${code}&month=all&scope=all`;
-const shortDay = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const shortDay = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const quote = (s: string) => {
   const one = s.replace(/\s+/g, " ").trim();
@@ -154,7 +155,7 @@ export async function loadInbox(user: CurrentUser, now = new Date()): Promise<In
   }
   for (const s of snapshots) {
     const month = new Date(`${s.month}-01T00:00:00Z`).toLocaleString("en-GB", { month: "long", timeZone: "UTC" });
-    items.push({ key: `snap-${s.id}`, kind: "score", who: "Performance", text: `${month} is locked: ${s.score.toFixed(1)}, ${s.tier}`, at: s.lockedAt, href: `/performance?month=${s.month}` });
+    items.push({ key: `snap-${s.id}`, kind: "score", who: "Performance", text: `${month} is locked: ${s.score.toFixed(1)}, ${tierShort(s.tier)}`, at: s.lockedAt, href: `/performance?month=${s.month}` });
   }
   if (reports > 0) {
     const week = currentWeekStart(now);
@@ -180,6 +181,5 @@ export function whenLabel(at: Date, now = new Date()): string {
   const day = dayIn(at, TIME_ZONE);
   const time = at.toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: TIME_ZONE }).toUpperCase();
   if (day === dayIn(now, TIME_ZONE)) return `Today, ${time}`;
-  if (now.getTime() - at.getTime() < 6 * 86_400_000) return at.toLocaleDateString("en-GB", { weekday: "short", timeZone: TIME_ZONE });
-  return at.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: TIME_ZONE });
+  return `${at.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: TIME_ZONE })}, ${time}`;
 }

@@ -58,7 +58,7 @@ describe("judgeDate", () => {
 
   it("rejects the past and, for more time, anything not later", () => {
     expect(judgeDate(base, input("2026-12-10", "11:00"), false, now, TZ, "Sam")).toHaveProperty("error");
-    expect(judgeDate(base, input("2026-12-16"), true, now, TZ, "Sam")).toEqual({ error: "Pick a date after the current deadline, Fri 18 Dec, 6:00 PM." });
+    expect(judgeDate(base, input("2026-12-16"), true, now, TZ, "Sam")).toEqual({ error: "Pick a date after the current deadline, 18 Dec 2026, 6:00 PM." });
     expect(judgeDate(base, input(""), false, now, TZ, "Sam")).toEqual({ error: "Pick a date and a time." });
   });
 });
@@ -76,10 +76,10 @@ describe("canAskMoreTime", () => {
 
 describe("formatting", () => {
   it("reads like the handoff", () => {
-    expect(formatDue(day("2026-11-20"), "18:00")).toBe("Fri 20 Nov, 6:00 PM");
-    expect(formatDue(day("2026-11-20"), null)).toBe("Fri 20 Nov");
+    expect(formatDue(day("2026-11-20"), "18:00")).toBe("20 Nov 2026, 6:00 PM");
+    expect(formatDue(day("2026-11-20"), null)).toBe("20 Nov 2026");
     expect(clock("09:30")).toBe("9:30 AM");
     expect(clock("00:00")).toBe("12:00 AM");
-    expect(formatInstant(ist("2026-12-11", "14:00"), TZ)).toBe("Fri 11 Dec, 2:00 PM");
+    expect(formatInstant(ist("2026-12-11", "14:00"), TZ)).toBe("11 Dec 2026, 2:00 PM");
   });
 });

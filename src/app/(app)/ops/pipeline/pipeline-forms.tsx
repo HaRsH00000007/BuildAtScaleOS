@@ -240,25 +240,6 @@ export function BlockerForm({
   );
 }
 
-/** Notes / Remarks editor in the task panel. */
-export function NotesForm({ action, notes }: { action: (state: ActionState, formData: FormData) => Promise<ActionState>; notes: string | null }) {
-  const [value, setValue] = useState(notes ?? ""); // controlled so a failed save keeps what was typed
-  return (
-    <ActionForm action={action} className="space-y-2">
-      {(state) => (
-        <>
-          <Field label="Notes / Remarks" name="notes" error={state.fieldErrors?.notes}>
-            <textarea id="notes" name="notes" rows={3} className="input" value={value} onChange={(e) => setValue(e.target.value)} maxLength={2000} placeholder="Progress, decisions, anything the team should know" />
-          </Field>
-          <SubmitButton size="sm" variant="secondary">
-            Save notes
-          </SubmitButton>
-        </>
-      )}
-    </ActionForm>
-  );
-}
-
 /** "Submit round N for review": the preview link and what changed. Submitting completes the task for review. */
 export function SubmitRoundForm({ action, round, link }: { action: (state: ActionState, formData: FormData) => Promise<ActionState>; round: number; link: string | null }) {
   const [state, formAction, pending] = useActionState(action, {});
@@ -326,7 +307,7 @@ export function ReviewDecisionForm({
         <h3 className="text-[15px] font-semibold text-ink">{clientStage ? "With the client: record their answer" : `Round ${round} is waiting on you`}</h3>
         {link && (
           <a href={link} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-ink underline underline-offset-2">
-            Open in Frame.io ↗
+            Open submission ↗
           </a>
         )}
       </div>

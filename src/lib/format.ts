@@ -11,12 +11,10 @@ export function formatPct(value: number | null): string {
   return value == null ? "—" : `${value.toFixed(2)}%`;
 }
 
-/** dd-mm-yyyy, as in the demo's "Started 01-07-2025". */
+/** "8 Dec 2026": the one date format (live test, Dec 2026). Calendar dates are stored at UTC midnight. */
 export function formatDate(date: Date | null | undefined): string {
   if (!date) return "—";
-  const d = String(date.getUTCDate()).padStart(2, "0");
-  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
-  return `${d}-${m}-${date.getUTCFullYear()}`;
+  return date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
 /** "2026-10" → first and first-of-next month (UTC), used for month-scoped queries. */

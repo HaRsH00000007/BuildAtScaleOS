@@ -62,7 +62,8 @@ export async function runTaskAction(user: CurrentUser, taskId: string, action: T
         });
       }
     }
-    if (org) status = completionStatus({ approvalRequired: org.taskApprovalRequired });
+    // Approval is always on (live test, Dec 2026: the toggle was removed).
+    if (org) status = completionStatus({ approvalRequired: true });
     // Unblocking a task that was never started puts it back in Backlog rather than starting it.
     if (action === "unblock" && !task.startDate) status = "PIPELINE";
     await tx.task.update({

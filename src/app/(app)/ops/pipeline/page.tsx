@@ -36,11 +36,9 @@ import {
   PIPELINE_STATUSES,
   PRIORITIES,
   pipelineSummary,
-  SLA_LABEL,
   taskMonth,
   type DueTone,
   type Priority,
-  type Sla,
   isOverdue,
 } from "@/lib/ops-metrics";
 import {
@@ -92,7 +90,6 @@ import {
   setTaskDates,
   submitForReview,
   updateBlocker,
-  updateNotes,
 } from "./actions";
 import {
   AutoSubmitDate,
@@ -102,7 +99,6 @@ import {
   CopyLinkButton,
   FinalLinkForm,
   FilterForm,
-  NotesForm,
   PreviewLinkCell,
   ReviewDecisionForm,
   SubmitRoundForm,
@@ -145,16 +141,6 @@ const DUE_DOT: Record<DueTone, string> = {
   ink: "bg-ink",
   grey: "bg-subtle",
   green: "bg-good",
-};
-const SLA_PILL: Partial<Record<Sla, string>> = {
-  ON_TIME: "bg-good-tint text-good",
-  OVERDUE: "bg-bad-tint text-bad",
-  LATE: "bg-warn-tint text-warn",
-};
-const SHEET_SLA_LABEL: Record<Sla, string> = {
-  ...SLA_LABEL,
-  ON_TIME: "On Time",
-  LATE: "Late Completion",
 };
 const ACTION_LABEL: Record<TaskAction, string> = {
   start: "Start",
@@ -303,6 +289,7 @@ const shortDay = (d: Date) =>
   d.toLocaleDateString("en-GB", {
     day: "numeric",
     month: "short",
+    year: "numeric",
     timeZone: "UTC",
   });
 
@@ -760,7 +747,6 @@ export default async function TasksPage({
                     <th className={th}>Priority</th>
                     <th className={th}>Due</th>
                     <th className={th}>Preview</th>
-                    <th className={th}>Delivery</th>
                     <th className={th}>
                       <span className="sr-only">Open</span>
                     </th>
@@ -813,9 +799,6 @@ export default async function TasksPage({
                                 title={`${t.project.name} · ${t.project.client.name}`}
                               >
                                 {t.code} · {t.project.name}
-                                {t.notes && (
-                                  <span title={t.notes}> · note</span>
-                                )}
                               </div>
                             </div>
                           </div>
@@ -864,14 +847,21 @@ export default async function TasksPage({
                           )}
                         </td>
                         <td className={cx(td, "whitespace-nowrap")}>
-                          <div
-                            className={cx(
-                              "text-xs font-semibold",
-                              DUE_TEXT[due.tone],
-                            )}
-                          >
-                            {due.label}
-                          </div>
+                          {/* Due and Delivery are one cell (live test, Dec 2026): submitted work says how it landed. */}
+                          {t.status !== "COMPLETED" && (sla === "ON_TIME" || sla === "LATE") ? (
+                            <div className={cx("text-xs font-semibold", sla === "ON_TIME" ? DUE_TEXT.green : DUE_TEXT.red)}>
+                              {sla === "ON_TIME" ? "Submitted on time" : "Submitted late"}
+                            </div>
+                          ) : (
+                            <div
+                              className={cx(
+                                "text-xs font-semibold",
+                                DUE_TEXT[due.tone],
+                              )}
+                            >
+                              {due.label}
+                            </div>
+                          )}
                           {t.deadline && (
                             <div className="mt-0.5 text-xs text-muted">
                               {shortDay(t.deadline)}
@@ -890,17 +880,6 @@ export default async function TasksPage({
                             }
                             taskLabel={`${t.code} · ${t.title}`}
                           />
-                        </td>
-                        <td className={cx(td, "whitespace-nowrap")}>
-                          {SLA_PILL[sla] ? (
-                            <span className={cx(pill, SLA_PILL[sla])}>
-                              {SHEET_SLA_LABEL[sla]}
-                            </span>
-                          ) : (
-                            <span className="text-xs text-muted">
-                              {SHEET_SLA_LABEL[sla]}
-                            </span>
-                          )}
                         </td>
                         <td className={cx(td, "w-10 pr-4 pl-0 text-right")}>
                           <Link
@@ -1084,7 +1063,6 @@ async function TaskPanel({
   );
   const canEditBlocker =
     t.status === "ON_HOLD" && (r.isAssignee || r.isAssigner || r.isReviewer || r.isAdmin);
-  const canEditNotes = r.isAssignee || r.isAssigner || r.isReviewer;
   const blocking = blockMode && actions.includes("hold");
   const canSubmit = actions.includes("complete");
   const canDecide = actions.includes("approve");
@@ -1480,6 +1458,9 @@ async function TaskPanel({
               ) : (
                 formatDayIn(t.assignedDate, TIME_ZONE)
               ),
+              // The time it was assigned, too (live test, Dec 2026).
+              // A date changed by hand is stored at midday UTC and has no real time.
+              t.assignedDate.toISOString().endsWith("T12:00:00.000Z") ? undefined : <span className="text-muted">{formatInstant(t.assignedDate, TIME_ZONE).split(", ")[1]}</span>,
             )}
             {scheduleRow("Deadline", dueFull)}
             {scheduleRow(
@@ -1490,26 +1471,12 @@ async function TaskPanel({
           </div>
         </PanelSection>
 
-        <PanelSection>
-          {canEditNotes ? (
-            <NotesForm
-              key={t.notes ?? ""}
-              action={updateNotes.bind(null, t.id)}
-              notes={t.notes}
-            />
-          ) : (
-            <dl>
-              {fact(
-                "Notes / Remarks",
-                t.notes ? (
-                  <span className="whitespace-pre-line">{t.notes}</span>
-                ) : (
-                  "—"
-                ),
-              )}
-            </dl>
-          )}
-        </PanelSection>
+        {/* Notes / Remarks were removed (live test, Dec 2026): comments and the brief cover it. Older notes stay readable. */}
+        {t.notes && (
+          <PanelSection>
+            <dl>{fact("Earlier notes", <span className="whitespace-pre-line">{t.notes}</span>)}</dl>
+          </PanelSection>
+        )}
 
         <PanelSection title="Details">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
@@ -1529,12 +1496,6 @@ async function TaskPanel({
           <ActivityFeed items={detail.activity} people={people.map((p) => p.name)} />
           <CommentForm action={addComment.bind(null, t.id)} people={people.filter((p) => p.id !== user.id).map((p) => p.name)} />
         </PanelSection>
-
-        <div className="border-t border-line-soft px-5 py-5">
-          <LinkButton href={`/my-tasks/${t.id}`} variant="secondary" size="sm">
-            Open full task (timer, time log, edit)
-          </LinkButton>
-        </div>
       </aside>
     </div>
   );
