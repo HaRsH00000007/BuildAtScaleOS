@@ -4,7 +4,7 @@ import { cx, Dot, LinkButton, ProgressBar, Segmented } from "@/components/ui";
 import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { monthLabel } from "@/lib/format";
-import { completionPct, dateDay, dayIn, dueText, isInReview, isOpen, PIPELINE_STATUS_LABEL, sheetSla, taskMonth, type DueTone } from "@/lib/ops-metrics";
+import { completionPct, dateDay, dayIn, dueText, isInReview, isOpen, isOverdue, PIPELINE_STATUS_LABEL, sheetSla, taskMonth, type DueTone } from "@/lib/ops-metrics";
 import { monthOptions } from "@/lib/ops-pipeline";
 import { ON_TIME_TARGET } from "@/lib/ops-overview";
 import { TIME_ZONE } from "@/lib/org";
@@ -101,7 +101,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
   const waitingOnMe = tasks.filter((t) => isInReview(t.status) && t.assigneeId !== user.id && (t.reviewerId === user.id || (!t.reviewerId && t.assignedById === user.id)));
   const waitingIds = new Set(waitingOnMe.map((t) => t.id));
   const inMonth = <T extends (typeof tasks)[number]>(t: T) => month === "all" || taskMonth(t, TIME_ZONE) === month;
-  const overdue = (t: (typeof tasks)[number]) => isOpen(t.status) && !!t.deadline && dateDay(t.deadline) < today;
+  const overdue = (t: (typeof tasks)[number]) => isOverdue(t, now, TIME_ZONE);
   const onTimeRate = (list: typeof tasks) => {
     let on = 0;
     let late = 0;

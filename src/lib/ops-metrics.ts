@@ -72,32 +72,57 @@ export type Sla = "ON_TIME" | "LATE" | "OVERDUE" | "OPEN" | "NO_DUE_DATE" | "NOT
 // The sheet's SLA Delivery Status values (On Time, Late Completion, Overdue, No Deadline); "Open" = not yet due.
 export const SLA_LABEL: Record<Sla, string> = { ON_TIME: "On time", LATE: "Late completion", OVERDUE: "Overdue", OPEN: "Open", NO_DUE_DATE: "No deadline", NOT_COUNTED: "—" };
 
-/**
- * SLA: On Time if finished on or before the due day, Late Completion if finished after it, Overdue if still open after
- * it (A, sheet rule). Recalculated every time, so a reopened task is judged again at its next completion.
- */
-export function slaStatus(t: MetricTask, now: Date, timeZone: string): Sla {
-  if (t.status === "DECLINED") return "NOT_COUNTED";
-  if (!t.deadline) return "NO_DUE_DATE";
-  const due = dateDay(t.deadline);
-  if (isFinished(t)) return dayIn(t.completedDate!, timeZone) <= due ? "ON_TIME" : "LATE";
-  return dayIn(now, timeZone) > due ? "OVERDUE" : "OPEN";
+// ── One on-time rule and one overdue rule (live test, Dec 2026) ──────────────────────────────────────────────────
+// Every page uses these, so on-time and overdue read the same everywhere. A deadline is its date plus its time; a
+// deadline with no time is due at the end of that day.
+
+/** The deadline as an instant. */
+export const dueAt = (t: { deadline: Date | null; deadlineTime?: string | null }, timeZone: string) => sheetInstant(t.deadline, t.deadlineTime, timeZone);
+
+/** Overdue: still with the assignee and past the deadline date and time. */
+export function isOverdue(t: { status: TaskStatus; deadline: Date | null; deadlineTime?: string | null }, now: Date, timeZone: string): boolean {
+  if (!isOpen(t.status)) return false;
+  const due = dueAt(t, timeZone);
+  return !!due && now > due;
+}
+
+/** The SLA for any task: the sheet rule (sheetSla), 1st submission against the deadline date and time. */
+export const slaStatus = (t: SheetTask, now: Date, timeZone: string): Sla => sheetSla(t, now, timeZone);
+
+/** On time and late among tasks handed in, and the on-time rate (null when nothing with a deadline was handed in). */
+export function onTimeCounts(tasks: SheetTask[], now: Date, timeZone: string): { onTime: number; late: number; rate: number | null } {
+  let onTime = 0;
+  let late = 0;
+  for (const t of tasks) {
+    const s = sheetSla(t, now, timeZone);
+    if (s === "ON_TIME") onTime++;
+    if (s === "LATE") late++;
+  }
+  return { onTime, late, rate: onTime + late ? (onTime / (onTime + late)) * 100 : null };
+}
+
+/** Whole calendar days from the deadline's day to an instant's day, at least 1 once past the deadline. */
+function daysPast(t: SheetTask, at: Date, timeZone: string): number {
+  return Math.max(1, daysBetween(dayIn(dueAt(t, timeZone)!, timeZone), dayIn(at, timeZone)));
 }
 
 export type Urgency = { label: string; tone: "red" | "amber" | "green" | "slate"; daysOverdue: number };
 
-/** Urgency for open tasks only: Overdue (Xd), Due today, or On track (A, sheet's Urgency column). */
-export function urgency(t: MetricTask, now: Date, timeZone: string): Urgency | null {
+/** Urgency for open tasks only: Overdue (Xd), Due today, or On track (A, sheet's Urgency column). Past the deadline's
+ * time on its own day counts as overdue. */
+export function urgency(t: SheetTask, now: Date, timeZone: string): Urgency | null {
   if (!isOpen(t.status)) return null;
   if (!t.deadline) return { label: "No due date", tone: "slate", daysOverdue: 0 };
-  const late = daysBetween(dateDay(t.deadline), dayIn(now, timeZone));
-  if (late > 0) return { label: `Overdue (${late}d)`, tone: "red", daysOverdue: late };
-  if (late === 0) return { label: "Due today", tone: "amber", daysOverdue: 0 };
+  if (isOverdue(t, now, timeZone)) {
+    const late = daysBetween(dateDay(t.deadline), dayIn(now, timeZone));
+    return { label: late > 0 ? `Overdue (${late}d)` : "Overdue (today)", tone: "red", daysOverdue: late };
+  }
+  if (dateDay(t.deadline) === dayIn(now, timeZone)) return { label: "Due today", tone: "amber", daysOverdue: 0 };
   return { label: "On track", tone: "green", daysOverdue: 0 };
 }
 
 /** The sheet's Urgency column: urgency while open, otherwise where the work ended up (A: the sheet shows "Completed"). */
-export function urgencyColumn(t: MetricTask, now: Date, timeZone: string): Urgency {
+export function urgencyColumn(t: SheetTask, now: Date, timeZone: string): Urgency {
   const open = urgency(t, now, timeZone);
   if (open) return open;
   if (t.status === "COMPLETED") return { label: "Completed", tone: "green", daysOverdue: 0 };
@@ -229,20 +254,12 @@ export type PipelineSummary = {
   blocked: number;
 };
 
-export function pipelineSummary(tasks: MetricTask[], now: Date, timeZone: string): PipelineSummary {
+export function pipelineSummary(tasks: SheetTask[], now: Date, timeZone: string): PipelineSummary {
   const byStatus = Object.fromEntries(PIPELINE_STATUSES.map((s) => [s, 0])) as Record<TaskStatus, number>;
-  let overdueOpen = 0;
-  let onTime = 0;
-  let late = 0;
-  for (const t of tasks) {
-    byStatus[t.status]++;
-    const sla = slaStatus(t, now, timeZone);
-    if (isFinished(t)) {
-      if (sla === "ON_TIME") onTime++;
-      if (sla === "LATE") late++;
-    } else if (sla === "OVERDUE") overdueOpen++;
-  }
-  return { total: tasks.length, byStatus, overdueOpen, onTime, late, onTimeRate: onTime + late ? (onTime / (onTime + late)) * 100 : null, blocked: byStatus.ON_HOLD };
+  for (const t of tasks) byStatus[t.status]++;
+  const { onTime, late, rate } = onTimeCounts(tasks, now, timeZone);
+  const overdueOpen = tasks.filter((t) => isOverdue(t, now, timeZone)).length;
+  return { total: tasks.length, byStatus, overdueOpen, onTime, late, onTimeRate: rate, blocked: byStatus.ON_HOLD };
 }
 
 /** Completed tasks / all tasks except declined ones (A, sheet's Completion Rate). */
@@ -251,7 +268,7 @@ export function completionPct(tasks: Pick<MetricTask, "status">[]): number | nul
   return counted.length ? (counted.filter((t) => t.status === "COMPLETED").length / counted.length) * 100 : null;
 }
 
-export type WorkflowState = { status: TaskStatus; startDate: Date | null; completedDate?: Date | null; firstSubmittedDate?: Date | null };
+export type WorkflowState = { status: TaskStatus; startDate: Date | null; assignedDate?: Date; completedDate?: Date | null; firstSubmittedDate?: Date | null };
 
 /** An instant as the sheet's date + half-hour time slot in the org's time zone (time rounded down to the slot). */
 export function slotIn(d: Date, timeZone: string): { date: Date; time: string } {
@@ -279,6 +296,9 @@ export function workflowEffects(action: string, before: WorkflowState, after: Ta
     clientAction?: null;
   } = {};
   if (after === "IN_PROGRESS" && !before.startDate) data.startDate = now;
+  // Submitting counts as starting (live test, Dec 2026): work handed in straight from Backlog was done since it was
+  // assigned, so Started is the assignment and that stretch counts on the assignee's clock (stageDurations).
+  if (action === "complete" && !before.startDate) data.startDate = before.assignedDate ?? now;
   if (after === "PENDING_APPROVAL") data.underReviewAt = now;
   if ((action === "complete" || action === "done") && timeZone && !before.firstSubmittedDate) {
     const slot = slotIn(now, timeZone);
@@ -300,20 +320,22 @@ export type DueText = { label: string; tone: DueTone };
 /**
  * The handoff's due column: Overdue (2d), Due today, Critical (1d) for the next two days, Approaching (5d) within five,
  * On track (9d) after that; Blocked · reason while on hold; Done on time / Done 1d late once approved.
- * Done is judged on the 1st submission (or completion) day against the due day.
+ * Done, overdue and on-time all use the deadline date and time (dueAt, isOverdue, sheetSla).
  */
 export function dueText(t: SheetTask & { blockerName?: string | null }, now: Date, timeZone: string): DueText {
   if (t.status === "DECLINED") return { label: "Declined", tone: "grey" };
   if (t.status === "ON_HOLD") return { label: t.blockerName ? `Blocked · ${t.blockerName.toLowerCase()}` : "Blocked", tone: "red" };
   if (t.status === "COMPLETED") {
-    const sub = firstSubmissionAt(t, timeZone) ?? t.completedDate;
-    if (!t.deadline || !sub) return { label: "Done", tone: "green" };
-    const late = daysBetween(dateDay(t.deadline), dayIn(sub, timeZone));
-    return { label: late > 0 ? `Done ${late}d late` : "Done on time", tone: "green" };
+    // The same rule as on-time everywhere (sheetSla): 1st submission against the deadline date and time.
+    const sla = sheetSla(t, now, timeZone);
+    if (sla === "ON_TIME") return { label: "Done on time", tone: "green" };
+    if (sla === "LATE") return { label: `Done ${daysPast(t, firstSubmissionAt(t, timeZone)!, timeZone)}d late`, tone: "green" };
+    return { label: "Done", tone: "green" };
   }
   if (!t.deadline) return { label: "No due date", tone: "grey" };
   const left = daysBetween(dayIn(now, timeZone), dateDay(t.deadline));
   if (left < 0) return { label: `Overdue (${-left}d)`, tone: "red" };
+  if (isOverdue(t, now, timeZone)) return { label: "Overdue (today)", tone: "red" };
   if (left === 0) return { label: "Due today", tone: "amber" };
   if (left <= 2) return { label: `Critical (${left}d)`, tone: "amber" };
   if (left <= 5) return { label: `Approaching (${left}d)`, tone: "ink" };
@@ -337,7 +359,9 @@ export function stageDurations(
   let stage: TaskStatus = moves[0]?.fromStatus ?? t.status;
   let since = t.assignedDate;
   for (const e of moves) {
-    totals.set(stage, (totals.get(stage) ?? 0) + span(stage, since, e.createdAt));
+    // Handed in straight from Backlog: that stretch was the work, so it counts as In Progress (submitting = starting).
+    const held = stage === "PIPELINE" && (isInReview(e.toStatus) || e.toStatus === "COMPLETED") ? "IN_PROGRESS" : stage;
+    totals.set(held, (totals.get(held) ?? 0) + span(held, since, e.createdAt));
     stage = e.toStatus!;
     since = e.createdAt;
   }

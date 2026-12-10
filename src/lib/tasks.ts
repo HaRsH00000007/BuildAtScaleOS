@@ -52,21 +52,28 @@ export interface TaskActorContext {
   isAssigner: boolean; // includes project managers and users with tasks.manage
   isReviewer?: boolean; // the task's chosen reviewer
   hasReviewer?: boolean; // the task has a chosen reviewer (otherwise whoever assigned it reviews)
+  isAdmin?: boolean; // settings.manage (Management)
 }
 
-/** Only the reviewer may mark a task done: the chosen reviewer, or whoever assigned it when nobody else reviews it. */
-const isFinalReviewer = (ctx: TaskActorContext) => (ctx.hasReviewer ? !!ctx.isReviewer : ctx.isAssigner);
+/**
+ * Who decides on a task (approve, request changes, client review, mark as done): its chosen reviewer, or whoever
+ * assigned it when nobody else reviews it, or an admin. Never the assignee themselves, unless they are an admin
+ * (live test, Dec 2026: an assignee approved their own task while someone else was its reviewer).
+ */
+const isDecider = (ctx: TaskActorContext) => {
+  if (ctx.isAdmin) return true;
+  if (ctx.isAssignee) return false;
+  return (ctx.hasReviewer ?? !!ctx.isReviewer) ? !!ctx.isReviewer : ctx.isAssigner;
+};
 
 const permitted = (by: Actor, ctx: TaskActorContext) =>
   by === "either"
     ? ctx.isAssignee || ctx.isAssigner
     : by === "assignee"
       ? ctx.isAssignee
-      : by === "reviewer"
-        ? ctx.isAssigner || !!ctx.isReviewer
-        : by === "final_reviewer"
-          ? isFinalReviewer(ctx)
-          : ctx.isAssigner;
+      : by === "reviewer" || by === "final_reviewer"
+        ? isDecider(ctx)
+        : ctx.isAssigner;
 
 export function allowedActions(status: TaskStatus, ctx: TaskActorContext): TaskAction[] {
   return (Object.keys(TRANSITIONS) as TaskAction[]).filter((a) => TRANSITIONS[a].from.includes(status) && permitted(TRANSITIONS[a].by, ctx));
@@ -94,9 +101,9 @@ export function applyAction(status: TaskStatus, action: TaskAction, ctx: TaskAct
         t.by === "assignee"
           ? "Only the assignee can do this"
           : t.by === "reviewer"
-            ? "Only the reviewer or whoever assigned the task can do this"
+            ? "Only the task's reviewer or an admin can do this"
             : t.by === "final_reviewer"
-              ? "Only the task's reviewer can mark it as done"
+              ? "Only the task's reviewer or an admin can mark it as done"
               : "Only the person who assigned the task can do this",
     };
   return { status: t.to };

@@ -67,4 +67,20 @@ describe("completion rules", () => {
     expect(completionStatus({ approvalRequired: true })).toBe("PENDING_APPROVAL");
     expect(completionStatus({ approvalRequired: false })).toBe("COMPLETED");
   });
+
+  it("only the reviewer or an admin decides, never the assignee (live test, Dec 2026)", () => {
+    // The assignee created the task themselves (so they count as its assigner), but someone else reviews it.
+    const selfAssigned = { isAssignee: true, isAssigner: true, isReviewer: false, hasReviewer: true };
+    expect(allowedActions("PENDING_APPROVAL", selfAssigned)).toEqual([]);
+    expect(applyAction("PENDING_APPROVAL", "approve", selfAssigned)).toHaveProperty("error");
+    expect(applyAction("IN_PROGRESS", "done", selfAssigned)).toHaveProperty("error");
+    // A project manager who isn't the reviewer can't approve either.
+    expect(applyAction("PENDING_APPROVAL", "approve", { isAssignee: false, isAssigner: true, isReviewer: false, hasReviewer: true })).toHaveProperty("error");
+    // The reviewer and an admin can.
+    expect(applyAction("PENDING_APPROVAL", "approve", { isAssignee: false, isAssigner: false, isReviewer: true, hasReviewer: true })).toEqual({ status: "COMPLETED" });
+    expect(applyAction("PENDING_APPROVAL", "approve", { isAssignee: false, isAssigner: false, isReviewer: false, hasReviewer: true, isAdmin: true })).toEqual({ status: "COMPLETED" });
+    // With no reviewer picked, whoever assigned it decides, unless they are also the assignee.
+    expect(applyAction("PENDING_APPROVAL", "approve", { isAssignee: false, isAssigner: true, hasReviewer: false })).toEqual({ status: "COMPLETED" });
+    expect(applyAction("PENDING_APPROVAL", "approve", { isAssignee: true, isAssigner: true, hasReviewer: false })).toHaveProperty("error");
+  });
 });

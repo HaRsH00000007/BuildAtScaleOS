@@ -1,6 +1,6 @@
 import "server-only";
 import type { Prisma, ReviewOutcome } from "@prisma/client";
-import { AuthorizationError, type CurrentUser } from "./auth";
+import { AuthorizationError, can, type CurrentUser } from "./auth";
 import { db } from "./db";
 import { workflowEffects } from "./ops-metrics";
 import { getOrgSettings, TIME_ZONE } from "./org";
@@ -15,9 +15,15 @@ export type ActionInput = { blocker?: Blocker; link?: string; note?: string; fee
 
 const DECISION: Partial<Record<TaskAction, ReviewOutcome>> = { approve: "APPROVED", reject: "CHANGES", client_review: "CLIENT_REVIEW" };
 
-/** The task's rights for this user: assignee, assigner (incl. project managers and tasks.manage) and reviewer. */
+/** The task's rights for this user: assignee, assigner (incl. project managers and tasks.manage), reviewer and admin. */
 export async function taskRights(user: CurrentUser, task: { assigneeId: string; assignedById: string; projectId: string; reviewerId: string | null }) {
-  return { isAssignee: task.assigneeId === user.id, isAssigner: await isTaskAssigner(user, task), isReviewer: task.reviewerId === user.id, hasReviewer: !!task.reviewerId };
+  return {
+    isAssignee: task.assigneeId === user.id,
+    isAssigner: await isTaskAssigner(user, task),
+    isReviewer: task.reviewerId === user.id,
+    hasReviewer: !!task.reviewerId,
+    isAdmin: can(user, "settings.manage"),
+  };
 }
 
 /**

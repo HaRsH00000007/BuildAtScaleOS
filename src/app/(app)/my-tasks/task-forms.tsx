@@ -34,6 +34,9 @@ type TaskValues = {
   hideFromClientReport: boolean;
 };
 
+/** Today in the org's time zone, YYYY-MM-DD (the earliest due date for a new task). */
+const orgToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+
 function CreateButton({ label }: { label: string }) {
   const { pending } = useFormStatus();
   return (
@@ -159,12 +162,14 @@ export function TaskForm({
                 </select>
                 {!reviewerId && leadName && project?.leadId === assigneeId && <p className="mt-1 text-xs text-muted">The lead is the assignee, so pick someone else to review.</p>}
               </Field>
+              {/* New tasks need a due date and time, today or later (live test, Dec 2026: a task without one can never
+                  be late, and one created already past due started out overdue). */}
               <div className="grid grid-cols-[1fr_120px] gap-2">
-                <Field label="Due date" name="deadline" error={err.deadline}>
-                  <input id="deadline" name="deadline" type="date" defaultValue={task?.deadline} className="input" />
+                <Field label={task ? "Due date" : "Due date (required)"} name="deadline" error={err.deadline}>
+                  <input id="deadline" name="deadline" type="date" defaultValue={task?.deadline} min={task ? undefined : orgToday()} required={!task} className="input" />
                 </Field>
-                <Field label="Time" name="deadlineTime" error={err.deadlineTime}>
-                  <select id="deadlineTime" name="deadlineTime" defaultValue={task?.deadlineTime ?? ""} className="input px-2">
+                <Field label={task ? "Time" : "Time (required)"} name="deadlineTime" error={err.deadlineTime}>
+                  <select id="deadlineTime" name="deadlineTime" defaultValue={task ? (task.deadlineTime ?? "") : "18:00"} required={!task} className="input px-2">
                     <option value="">—</option>
                     {TIME_SLOTS.map((s) => (
                       <option key={s} value={s}>

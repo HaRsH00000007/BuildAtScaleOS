@@ -3,7 +3,7 @@ import { InlineAction } from "@/components/forms";
 import { Avatar, Badge, Card, cx, EmptyState, LinkButton, Modal, PageHeader, ProgressBar, TabLinks, Tile } from "@/components/ui";
 import { can, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { completionPct, isOpen, sheetSla, dayIn, dateDay } from "@/lib/ops-metrics";
+import { completionPct, isOpen, isOverdue, sheetSla, dayIn, dateDay } from "@/lib/ops-metrics";
 import { TIME_ZONE } from "@/lib/org";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
 import { draftedLabel, REPORT_STATUS_LABEL, SEND_LABEL, weekLabel } from "@/lib/client-report";
@@ -91,7 +91,7 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
     }
     return {
       open: tasks.filter((t) => t.status !== "COMPLETED" && t.status !== "DECLINED").length,
-      overdue: tasks.filter((t) => isOpen(t.status) && t.deadline && dateDay(t.deadline) < today).length,
+      overdue: tasks.filter((t) => isOverdue(t, now, TIME_ZONE)).length,
       waiting: projectsOf(clientId).reduce((s, p) => s + p.waiting, 0),
       onTimeRate: onTime + late ? Math.round((onTime / (onTime + late)) * 100) : null,
       finished: onTime + late,
