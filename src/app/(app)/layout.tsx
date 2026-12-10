@@ -20,7 +20,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const [org, openTasks, reports, unread] = await Promise.all([
     getOrgSettings(),
     // The Tasks count: my open work.
-    db.task.count({ where: { assigneeId: user.id, status: { notIn: ["COMPLETED", "DECLINED"] } } }),
+    db.task.count({ where: { assigneeId: user.id, status: { notIn: ["COMPLETED", "DECLINED", "CANCELLED"] } } }),
     clients ? reportsToApprove() : Promise.resolve(0),
     unreadCount(user),
   ]);

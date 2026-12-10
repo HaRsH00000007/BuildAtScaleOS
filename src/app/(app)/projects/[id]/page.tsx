@@ -8,7 +8,7 @@ import { db } from "@/lib/db";
 import { computeFinancials, formatINR, isMonthScoped } from "@/lib/finance";
 import { formatPct, monthLabel } from "@/lib/format";
 import { BILLING_LABEL } from "@/lib/labels";
-import { completionPct, dueText, isOpen, isOverdue, PIPELINE_STATUS_LABEL, PIPELINE_STATUSES, sheetSla, dayIn, dateDay, type DueTone } from "@/lib/ops-metrics";
+import { completionPct, isVoid, dueText, isOpen, isOverdue, PIPELINE_STATUS_LABEL, PIPELINE_STATUSES, sheetSla, dayIn, dateDay, type DueTone } from "@/lib/ops-metrics";
 import { PORTFOLIO_STATUS_LABEL } from "@/lib/ops-portfolio";
 import { TIME_ZONE } from "@/lib/org";
 import { canManageProject, canSeeProjectFinance, canViewProject, loadFinanceTotals } from "@/lib/projects";
@@ -83,7 +83,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const clients = [project.client, ...project.otherClients.map((o) => o.client)];
 
   // Progress figures.
-  const counted = project.tasks.filter((t) => t.status !== "DECLINED");
+  const counted = project.tasks.filter((t) => !isVoid(t.status));
   const done = counted.filter((t) => t.status === "COMPLETED");
   const open = counted.filter((t) => t.status !== "COMPLETED");
   const pct = completionPct(project.tasks);

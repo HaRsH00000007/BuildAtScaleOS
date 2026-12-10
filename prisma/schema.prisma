@@ -325,6 +325,7 @@ enum TaskStatus {
   REJECTED
   DECLINED
   CLIENT_REVIEW // the reviewer passed it on for the client's sign-off
+  CANCELLED // an admin cancelled it with a reason; restorable for 30 days, counted nowhere
 }
 
 enum Priority {
@@ -387,6 +388,9 @@ model Task {
   proposedAt           DateTime? // starts the creator's one-working-day answer window
   proposalMoreTime     Boolean       @default(false) // asked as "more time" after work started, not as the first answer
   extensionCount       Int           @default(0) // later dates asked for; shown, not scored
+  cancelledAt          DateTime?
+  cancelReason         String?
+  cancelledFrom        TaskStatus? // the status a restore puts back
   timeEntries          TimeEntry[]
   events               TaskEvent[]
   reviewRounds         ReviewRound[]
@@ -415,6 +419,7 @@ enum TaskEventKind {
   REVIEWER
   BLOCKER
   DEADLINE // asked, confirmed, proposed, accepted, kept or changed
+  BRIEF // the description changed; note keeps the version before
 }
 
 // History of every change to a task, written by the task workflow. It is the audit trail and the source for review

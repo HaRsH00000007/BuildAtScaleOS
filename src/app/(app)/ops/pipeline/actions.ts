@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { assertPermission, AuthorizationError } from "@/lib/auth";
+import { assertPermission, AuthorizationError, can, type CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formObject, fromZod, toActionError, type ActionState } from "@/lib/actions";
 import { resolveBlockerType } from "@/lib/blocker-types";
@@ -12,7 +12,10 @@ import { TIME_ZONE } from "@/lib/org";
 import { isTaskAssigner } from "@/lib/task-access";
 import { runTaskAction } from "@/lib/task-workflow";
 import { formatDue } from "@/lib/deadline-agreement";
-import { answerYes, deadlineChanged, decideDate, proposeDate } from "@/lib/deadline-workflow";
+import { canCancelTask, canDeleteTask, canEditBrief, canEditTask, canRestoreTask, needsDateReason } from "@/lib/task-admin";
+import { sheetInstant } from "@/lib/ops-metrics";
+import type { Prisma } from "@prisma/client";
+import { answerYes, askFields, deadlineChanged, decideDate, proposeDate } from "@/lib/deadline-workflow";
 import { elapsedHours, type TaskAction, type TaskStatus } from "@/lib/tasks";
 
 /** Statuses in which the panel can hand a task to someone else. */
@@ -195,27 +198,38 @@ export async function setAssignee(formData: FormData) {
   if (!next) throw new AuthorizationError("Choose an active team member");
   if (next.id === task.assigneeId) return;
   if (next.id === task.reviewerId) throw new AuthorizationError("The reviewer cannot also be the assignee. Change the reviewer first.");
-  const now = new Date();
-  await db.$transaction(async (tx) => {
-    if (task.startedAt) {
-      const hours = elapsedHours(task.startedAt, now);
-      if (hours > 0) {
-        const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-        await tx.timeEntry.create({ data: { userId: task.assigneeId, projectId: task.projectId, taskId: task.id, date, hours, note: "Timer" } });
-      }
-    }
-    await tx.projectMember.upsert({ where: { projectId_userId: { projectId: task.projectId, userId: next.id } }, create: { projectId: task.projectId, userId: next.id, role: "MEMBER" }, update: {} });
-    await tx.task.update({
-      where: { id: task.id },
-      data: {
-        assigneeId: next.id,
-        status: "PIPELINE",
-        startedAt: null,
-        events: { create: { userId: user.id, kind: "STATUS", action: "reassign", fromStatus: task.status, toStatus: "PIPELINE", note: `${task.assignee.name} → ${next.name}` } },
-      },
-    });
-  });
+  await db.$transaction((tx) => reassignIn(tx, task, next, user.id, new Date()));
   refresh();
+}
+
+/** Hands the task to someone else: the running timer is saved as the old assignee's time, work goes back to Backlog
+ * for the new assignee, who joins the project and is asked to confirm the deadline. */
+async function reassignIn(
+  tx: Prisma.TransactionClient,
+  task: { id: string; status: TaskStatus; startedAt: Date | null; assigneeId: string; assignedById: string; projectId: string; assignee: { name: string } },
+  next: { id: string; name: string },
+  userId: string,
+  now: Date,
+  note?: string,
+) {
+  if (task.startedAt) {
+    const hours = elapsedHours(task.startedAt, now);
+    if (hours > 0) {
+      const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+      await tx.timeEntry.create({ data: { userId: task.assigneeId, projectId: task.projectId, taskId: task.id, date, hours, note: "Timer" } });
+    }
+  }
+  await tx.projectMember.upsert({ where: { projectId_userId: { projectId: task.projectId, userId: next.id } }, create: { projectId: task.projectId, userId: next.id, role: "MEMBER" }, update: {} });
+  await tx.task.update({
+    where: { id: task.id },
+    data: {
+      assigneeId: next.id,
+      status: "PIPELINE",
+      startedAt: null,
+      ...askFields({ assigneeId: next.id, assignedById: task.assignedById }, now),
+      events: { create: { userId, kind: "STATUS", action: "reassign", fromStatus: task.status, toStatus: "PIPELINE", note: `${task.assignee.name} → ${next.name}${note ?? ""}` } },
+    },
+  });
 }
 
 export async function setReviewer(formData: FormData) {
@@ -343,5 +357,131 @@ export async function answerDateRequest(taskId: string, _: ActionState, formData
   }
   refresh();
   revalidatePath("/home");
+  return {};
+}
+
+// ── Edit, delete, cancel and the brief (live test, Dec 2026) ──────────────────────────────────────────────────────
+
+async function adminRights(user: CurrentUser, task: { assignedById: string; projectId: string }) {
+  return { isAssigner: await isTaskAssigner(user, task), isAdmin: can(user, "settings.manage") };
+}
+
+const quote = (s: string) => (s ? `: “${s}”` : "");
+
+/** Edit task: the deadline (date and time) and the assignee. Logged in Activity; the assignee is told. */
+export async function editTask(taskId: string, _: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const user = await assertPermission("ops.view");
+    const task = await db.task.findUniqueOrThrow({ where: { id: taskId }, include: { assignee: { select: { name: true } } } });
+    if (!canEditTask(task.status, await adminRights(user, task))) return { error: "This task can't be edited now. Whoever assigned it can edit it in Backlog; an admin until it's done." };
+    const day = String(formData.get("day") ?? "");
+    const time = String(formData.get("time") ?? "");
+    const reason = String(formData.get("reason") ?? "").trim().slice(0, 500);
+    const assigneeId = String(formData.get("assigneeId") ?? task.assigneeId);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{2}:\d{2}$/.test(time)) return { error: "Pick a date and a time." };
+    const deadline = new Date(`${day}T00:00:00Z`);
+    const now = new Date();
+    const moved = deadline.getTime() !== task.deadline?.getTime() || time !== task.deadlineTime;
+    const swapped = assigneeId !== task.assigneeId;
+    if (!moved && !swapped) return { error: "Nothing has changed yet. Change the deadline or the assignee, or press Cancel." };
+    if (moved && sheetInstant(deadline, time, TIME_ZONE)! <= now) return { error: "Pick today or a later date, and a time that hasn't passed." };
+    const next = swapped ? await db.user.findFirst({ where: { id: assigneeId, status: "ACTIVE" }, select: { id: true, name: true } }) : null;
+    if (swapped && !next) return { error: "Choose an active team member." };
+    if (next && next.id === task.reviewerId) return { error: "The reviewer can't also be the assignee. Change the reviewer first." };
+    if (swapped && !REASSIGNABLE.includes(task.status)) return { error: "A task under review keeps its assignee." };
+    if (needsDateReason(task.status, moved) && !reason) return { error: `Add a reason, so ${(next ?? { name: task.assignee.name }).name} knows why the deadline moved.` };
+    await db.$transaction(async (tx) => {
+      if (moved) await tx.task.update({ where: { id: task.id }, data: { deadline, deadlineTime: time } });
+      const label = `${formatDue(task.deadline, task.deadlineTime)} → ${formatDue(deadline, time)}${quote(reason)}`;
+      if (swapped) {
+        await reassignIn(tx, task, next!, user.id, now, moved ? undefined : quote(reason));
+        if (moved) await tx.taskEvent.create({ data: { taskId: task.id, userId: user.id, kind: "DEADLINE", action: "change", note: label } });
+      } else await deadlineChanged(tx, task, user.id, label, now);
+    });
+  } catch (err) {
+    return toActionError(err);
+  }
+  refresh();
+  revalidatePath("/home");
+  return {};
+}
+
+/** Delete: Backlog, nothing submitted. Gone for good (nothing to restore). */
+export async function deleteTaskForever(formData: FormData) {
+  const user = await assertPermission("ops.view");
+  const task = await db.task.findUniqueOrThrow({ where: { id: String(formData.get("id")) }, include: { _count: { select: { reviewRounds: true } } } });
+  if (!canDeleteTask(task.status, task._count.reviewRounds, await adminRights(user, task))) throw new AuthorizationError("Only a Backlog task with nothing submitted can be deleted. An admin can cancel it instead.");
+  await db.task.delete({ where: { id: task.id } });
+  refresh();
+  revalidatePath("/home");
+}
+
+/** Cancel (admin): needs a reason; counted nowhere; restorable for 30 days. The running timer is saved. */
+export async function cancelTask(taskId: string, _: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const user = await assertPermission("ops.view");
+    const task = await db.task.findUniqueOrThrow({ where: { id: taskId }, include: { _count: { select: { reviewRounds: true } } } });
+    if (!canCancelTask(task.status, task._count.reviewRounds, await adminRights(user, task))) return { error: "Only an admin can cancel a task, and only while it's live." };
+    const reason = String(formData.get("reason") ?? "").trim().slice(0, 500);
+    if (!reason) return { error: "Add a reason, so everyone knows why." };
+    const now = new Date();
+    await db.$transaction(async (tx) => {
+      if (task.startedAt) {
+        const hours = elapsedHours(task.startedAt, now);
+        if (hours > 0) await tx.timeEntry.create({ data: { userId: task.assigneeId, projectId: task.projectId, taskId: task.id, date: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())), hours, note: "Timer" } });
+      }
+      await tx.task.update({
+        where: { id: task.id },
+        data: {
+          status: "CANCELLED",
+          cancelledFrom: task.status,
+          cancelledAt: now,
+          cancelReason: reason,
+          startedAt: null,
+          proposedDeadline: null,
+          proposedTime: null,
+          proposedReason: null,
+          proposedAt: null,
+          events: { create: { userId: user.id, kind: "STATUS", action: "cancel", fromStatus: task.status, toStatus: "CANCELLED", note: reason } },
+        },
+      });
+    });
+  } catch (err) {
+    return toActionError(err);
+  }
+  refresh();
+  revalidatePath("/home");
+  return {};
+}
+
+/** Restore a cancelled task (admin, within 30 days) to the status it had. */
+export async function restoreTask(formData: FormData) {
+  const user = await assertPermission("ops.view");
+  const task = await db.task.findUniqueOrThrow({ where: { id: String(formData.get("id")) } });
+  if (!canRestoreTask(task, new Date(), await adminRights(user, task))) throw new AuthorizationError("Only an admin can restore a cancelled task, within 30 days.");
+  const back = task.cancelledFrom ?? "PIPELINE";
+  await db.task.update({
+    where: { id: task.id },
+    data: { status: back, cancelledFrom: null, cancelledAt: null, cancelReason: null, events: { create: { userId: user.id, kind: "STATUS", action: "restore", fromStatus: "CANCELLED", toStatus: back } } },
+  });
+  refresh();
+  revalidatePath("/home");
+}
+
+/** The brief, editable until Done by whoever assigned it or an admin. The version before is kept in Activity. */
+export async function updateBrief(taskId: string, _: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const user = await assertPermission("ops.view");
+    const task = await db.task.findUniqueOrThrow({ where: { id: taskId } });
+    if (!canEditBrief(task.status, await adminRights(user, task))) return { error: "Only whoever assigned the task or an admin can change the brief, until it's done." };
+    const brief = String(formData.get("brief") ?? "").trim();
+    if (!brief) return { error: "The brief can't be empty." };
+    if (brief.length > 4000) return { error: "Keep the brief under 4000 characters." };
+    if (brief === (task.description ?? "")) return {};
+    await db.task.update({ where: { id: task.id }, data: { description: brief, events: { create: { userId: user.id, kind: "BRIEF", note: task.description ?? "" } } } });
+  } catch (err) {
+    return toActionError(err);
+  }
+  refresh();
   return {};
 }

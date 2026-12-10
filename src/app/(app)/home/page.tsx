@@ -4,7 +4,7 @@ import { cx, Dot, LinkButton, ProgressBar, Segmented } from "@/components/ui";
 import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { monthLabel } from "@/lib/format";
-import { completionPct, dateDay, dayIn, dueText, isInReview, isOpen, isOverdue, PIPELINE_STATUS_LABEL, sheetSla, taskMonth, type DueTone } from "@/lib/ops-metrics";
+import { completionPct, VOID_STATUSES, dateDay, dayIn, dueText, isInReview, isOpen, isOverdue, PIPELINE_STATUS_LABEL, sheetSla, taskMonth, type DueTone } from "@/lib/ops-metrics";
 import { monthOptions } from "@/lib/ops-pipeline";
 import { ON_TIME_TARGET } from "@/lib/ops-overview";
 import { TIME_ZONE } from "@/lib/org";
@@ -50,7 +50,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
   const client = params.client || undefined;
   const project = params.project || undefined;
 
-  const filter: Prisma.TaskWhereInput[] = [{ status: { not: "DECLINED" } }];
+  const filter: Prisma.TaskWhereInput[] = [{ status: { notIn: VOID_STATUSES } }];
   if (client) filter.push({ project: { OR: [{ clientId: client }, { otherClients: { some: { clientId: client } } }] } });
   if (project) filter.push({ projectId: project });
 
@@ -461,8 +461,8 @@ async function ConfirmDates({ userId, today }: { userId: string; today: string }
     project: { select: { name: true } },
   } as const;
   const [asks, requests] = await Promise.all([
-    db.task.findMany({ where: { assigneeId: userId, dateAskedAt: { not: null }, dateAgreedAt: null, proposedAt: null, status: { notIn: ["COMPLETED", "DECLINED"] } }, select, orderBy: { deadline: "asc" }, take: 10 }),
-    db.task.findMany({ where: { assignedById: userId, assigneeId: { not: userId }, proposedAt: { not: null }, status: { notIn: ["COMPLETED", "DECLINED"] } }, select, orderBy: { proposedAt: "asc" }, take: 10 }),
+    db.task.findMany({ where: { assigneeId: userId, dateAskedAt: { not: null }, dateAgreedAt: null, proposedAt: null, status: { notIn: ["COMPLETED", ...VOID_STATUSES] } }, select, orderBy: { deadline: "asc" }, take: 10 }),
+    db.task.findMany({ where: { assignedById: userId, assigneeId: { not: userId }, proposedAt: { not: null }, status: { notIn: ["COMPLETED", ...VOID_STATUSES] } }, select, orderBy: { proposedAt: "asc" }, take: 10 }),
   ]);
   if (!asks.length && !requests.length) return null;
   const cal = await loadWorkCalendar();

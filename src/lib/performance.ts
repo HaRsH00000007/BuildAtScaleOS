@@ -7,7 +7,7 @@
 // Tiers: 85+ Tier 1, 70+ Tier 2, 50+ Tier 3. A month's tasks are the ones due in it (taskMonth), like the pipeline.
 // On time is judged on the 1st submission, so a due date that passes while the work is under review never counts
 // against the assignee.
-import { sheetSla, taskMonth, turnaroundHours, type SheetTask } from "./ops-metrics";
+import { isVoid, sheetSla, taskMonth, turnaroundHours, type SheetTask } from "./ops-metrics";
 import type { TaskStatus } from "./tasks";
 import { REVIEW_RESPONSE_HOURS } from "./work-clock";
 
@@ -65,7 +65,7 @@ export function workloadPoints(active: number): number {
  * (no finished work) score 0, so the score only rises as work is handed in.
  */
 export function monthScore(tasks: ScoreTask[], month: string, now: Date, timeZone: string, activeNow?: number, reviews: ReviewItem[] = []): MonthScore | null {
-  const due = tasks.filter((t) => t.status !== "DECLINED" && taskMonth(t, timeZone) === month);
+  const due = tasks.filter((t) => !isVoid(t.status) && taskMonth(t, timeZone) === month);
   if (!due.length) return null;
   const done = due.filter((t) => t.status === "COMPLETED");
   let onTime = 0;

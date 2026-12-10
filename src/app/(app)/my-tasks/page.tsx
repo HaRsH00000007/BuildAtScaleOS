@@ -14,7 +14,7 @@ import { allowedCommands, COMMAND_LABEL, type TaskStatus } from "@/lib/tasks";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
 import { deleteTask, transitionTask } from "./actions";
 
-const COLUMNS: TaskStatus[] = ["PIPELINE", "IN_PROGRESS", "PENDING_APPROVAL", "CLIENT_REVIEW", "COMPLETED", "ON_HOLD", "REJECTED", "DECLINED"];
+const COLUMNS: TaskStatus[] = ["PIPELINE", "IN_PROGRESS", "PENDING_APPROVAL", "CLIENT_REVIEW", "COMPLETED", "ON_HOLD", "REJECTED", "DECLINED", "CANCELLED"];
 const COLUMN_TINT: Record<TaskStatus, string> = {
   PIPELINE: "bg-slate-50",
   IN_PROGRESS: "bg-amber-50",
@@ -24,6 +24,7 @@ const COLUMN_TINT: Record<TaskStatus, string> = {
   ON_HOLD: "bg-orange-50",
   REJECTED: "bg-rose-50",
   DECLINED: "bg-zinc-100",
+  CANCELLED: "bg-zinc-100",
 };
 const shortDate = (d: Date | null) => (d ? d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" }) : "—");
 const longDate = (d: Date | null) => (d ? d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }) : "—");

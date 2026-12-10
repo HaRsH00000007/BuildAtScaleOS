@@ -4,7 +4,7 @@
 // The week runs Sunday to Saturday. A week's draft is ready on Friday at 6 PM IST and goes out on Saturday at 10:00 IST
 // once approved; until Friday evening the screens show last week's report. Three parts, as in the handoff:
 // 1 · Review: done this week, 2 · Preview: coming up, 3 · Action: what we need from the client.
-import { dateDay, dayIn, sheetSla, taskMonth, type SheetTask } from "./ops-metrics";
+import { dateDay, isVoid, dayIn, sheetSla, taskMonth, type SheetTask } from "./ops-metrics";
 import type { TaskStatus } from "./tasks";
 
 export type ReportTask = SheetTask & {
@@ -112,7 +112,7 @@ export function buildReport(input: {
 }): ReportContent {
   const { tasks, weekStart, now, timeZone, choice } = input;
   const end = addDays(weekStart, 6);
-  const shown = tasks.filter((t) => t.status !== "DECLINED" && visible(t, choice));
+  const shown = tasks.filter((t) => !isVoid(t.status) && visible(t, choice));
   const done = doneInWeek(shown, weekStart, timeZone).map((t) => ({ id: t.id, title: t.title, meta: doneMeta(t, now, timeZone) }));
   const next = shown
     .filter((t) => t.status !== "COMPLETED" && t.deadline && dateDay(t.deadline) <= addDays(end, UPCOMING_DAYS))

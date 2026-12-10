@@ -35,7 +35,7 @@ export async function loadInbox(user: CurrentUser, now = new Date()): Promise<In
   const me = await db.user.findUnique({ where: { id: user.id }, select: { inboxReadAt: true } });
   const readAt = me?.inboxReadAt ?? null;
 
-  const [submitted, decided, mentions, assigned, overdue, snapshots, reports, dateEvents] = await Promise.all([
+  const [submitted, decided, mentions, assigned, overdue, snapshots, reports, dateEvents, taskChanges] = await Promise.all([
     db.reviewRound.findMany({
       where: { submittedAt: { gte: since }, submittedById: { not: user.id }, task: { OR: [{ reviewerId: user.id }, { reviewerId: null, assignedById: user.id }] } },
       select: { id: true, round: true, submittedAt: true, submittedBy: { select: { name: true } }, task: { select: { code: true, title: true } } },
@@ -80,6 +80,13 @@ export async function loadInbox(user: CurrentUser, now = new Date()): Promise<In
       orderBy: { createdAt: "desc" },
       take: LIMIT,
     }),
+    // Changes to my task by someone else: the brief, a cancel or a restore.
+    db.taskEvent.findMany({
+      where: { createdAt: { gte: since }, userId: { not: user.id }, task: { assigneeId: user.id }, OR: [{ kind: "BRIEF" }, { kind: "STATUS", action: { in: ["cancel", "restore"] } }] },
+      select: { id: true, kind: true, action: true, note: true, createdAt: true, user: { select: { name: true } }, task: { select: { code: true, title: true } } },
+      orderBy: { createdAt: "desc" },
+      take: LIMIT,
+    }),
   ]);
 
   const items: Omit<InboxItem, "unread">[] = [];
@@ -95,6 +102,15 @@ export async function loadInbox(user: CurrentUser, now = new Date()): Promise<In
   const OUTCOME = { APPROVED: "approved", CHANGES: "requested changes on", CLIENT_REVIEW: "sent to client review:", INCOMPLETE: "marked incomplete:" } as const;
   for (const r of decided)
     items.push({ key: `dec-${r.id}`, kind: "review", who: r.decidedBy?.name ?? "A reviewer", text: `${OUTCOME[r.outcome!]} ${r.task.title}`, at: r.decidedAt!, href: taskHref(r.task.code) });
+  for (const e of taskChanges)
+    items.push({
+      key: `chg-${e.id}`,
+      kind: "assigned",
+      who: e.user.name,
+      text: e.kind === "BRIEF" ? `updated the brief of ${e.task.title}` : e.action === "cancel" ? `cancelled ${e.task.title}: "${quote(e.note ?? "")}"` : `restored ${e.task.title}`,
+      at: e.createdAt,
+      href: taskHref(e.task.code),
+    });
   for (const c of mentions) items.push({ key: `men-${c.id}`, kind: "mention", who: c.user.name, text: `mentioned you on ${c.task.title}: "${quote(c.body)}"`, at: c.createdAt, href: taskHref(c.task.code) });
   for (const t of assigned) {
     const asking = dateState(t) === "ask";

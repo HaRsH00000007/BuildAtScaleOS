@@ -7,7 +7,7 @@
 // UI handoff (buildatscale-os-ui.zip): the task's reviewer can Approve, Request changes (reject) or Send to client review;
 // a task in Client Review is then approved or sent back the same way.
 
-export type TaskStatus = "PIPELINE" | "IN_PROGRESS" | "PENDING_APPROVAL" | "COMPLETED" | "ON_HOLD" | "REJECTED" | "DECLINED" | "CLIENT_REVIEW";
+export type TaskStatus = "PIPELINE" | "IN_PROGRESS" | "PENDING_APPROVAL" | "COMPLETED" | "ON_HOLD" | "REJECTED" | "DECLINED" | "CLIENT_REVIEW" | "CANCELLED";
 export type TaskAction = "start" | "deny" | "hold" | "complete" | "approve" | "reject" | "revert" | "resume" | "client_review" | "done";
 export type TaskCommand = TaskAction | "edit" | "delete" | "reassign";
 type Actor = "assignee" | "assigner" | "either" | "reviewer" | "final_reviewer";
@@ -37,6 +37,7 @@ const ASSIGNER_COMMANDS: Record<TaskStatus, ("edit" | "delete" | "reassign")[]> 
   REJECTED: ["edit", "delete"],
   DECLINED: ["reassign"],
   CLIENT_REVIEW: [],
+  CANCELLED: [],
 };
 
 export const COMMAND_LABEL: Record<TaskCommand, string> = {

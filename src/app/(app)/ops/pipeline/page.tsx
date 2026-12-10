@@ -67,6 +67,8 @@ import { answerBy, canAskMoreTime, dateState, dayValue, formatDue, formatInstant
 import { canDecideDate } from "@/lib/deadline-workflow";
 import { loadWorkCalendar } from "@/lib/work-calendar";
 import { DateDecision, DateQuestion, DateRequestForm, DateStrip, TaskMenu, type MenuItem } from "./deadline-forms";
+import { BriefEditor, CancelTaskForm, DeleteTaskConfirm, EditTaskForm } from "./task-admin-forms";
+import { canCancelTask, canDeleteTask, canEditBrief, canEditTask, canRestoreTask, RESTORE_DAYS } from "@/lib/task-admin";
 import { createTask } from "../../my-tasks/actions";
 import { TaskForm } from "../../my-tasks/task-forms";
 import { getPriorityLabels } from "@/lib/priority-labels";
@@ -76,11 +78,14 @@ import {
   decideReview,
   moveTask,
   answerDateRequest,
+  cancelTask,
   confirmDeadline,
+  deleteTaskForever,
+  editTask,
+  restoreTask,
+  updateBrief,
   requestDate,
-  setDeadlineTime,
   setPreviewLink,
-  setAssignee,
   setPriority,
   setReviewer,
   setTaskDates,
@@ -115,6 +120,7 @@ const STATUS_PILL: Record<TaskStatus, string> = {
   ON_HOLD: "bg-bad-tint text-bad",
   COMPLETED: "bg-good-tint text-good",
   DECLINED: "bg-sunken text-muted",
+  CANCELLED: "bg-sunken text-muted line-through",
 };
 const PRIORITY_PILL: Record<Priority, string> = {
   URGENT: "bg-bad text-on-dark",
@@ -160,7 +166,7 @@ const ACTION_LABEL: Record<TaskAction, string> = {
   client_review: "Send to client review",
   done: "Mark as done",
 };
-/** Where the panel offers the Assignee dropdown (same rule as setAssignee). */
+/** Statuses in which Edit task can hand the task to someone else (same rule as setAssignee). */
 const REASSIGNABLE_IN_PANEL: TaskStatus[] = ["PIPELINE", "IN_PROGRESS", "ON_HOLD", "REJECTED", "DECLINED"];
 const selectClass =
   "h-9 rounded-[10px] border border-line bg-field px-2.5 text-[13px] text-ink outline-none hover:border-ink focus:border-ink";
@@ -237,39 +243,6 @@ function StatusSelect({
 }
 
 // Half-hour time slots, or blank.
-const TIME_OPTIONS = [
-  { value: "", label: "—" },
-  ...TIME_SLOTS.map((s) => ({ value: s, label: formatTimeSlot(s) })),
-];
-const TIME_TONES = Object.fromEntries(
-  TIME_OPTIONS.map((o) => [o.value, "bg-sunken text-ink"]),
-);
-
-function TimeSelect({
-  action,
-  id,
-  name,
-  value,
-  label,
-}: {
-  action: (formData: FormData) => Promise<void>;
-  id: string;
-  name: string;
-  value: string | null;
-  label: string;
-}) {
-  return (
-    <AutoSubmitSelect
-      action={action}
-      hidden={{ id }}
-      name={name}
-      value={value ?? ""}
-      label={label}
-      options={TIME_OPTIONS}
-      tones={TIME_TONES}
-    />
-  );
-}
 
 /** A summary figure above the list; with `href` it also filters the list. */
 function SummaryCard({
@@ -1061,11 +1034,12 @@ async function TaskPanel({
   });
   if (!t) return null;
   const now = new Date();
-  const [r, detail, cal, decider] = await Promise.all([
+  const [r, detail, cal, decider, lastBrief] = await Promise.all([
     taskRights(user, t),
     loadTaskDetail(t, now),
     loadWorkCalendar(),
     canDecideDate(user, t),
+    db.taskEvent.findFirst({ where: { taskId: t.id, kind: "BRIEF" }, orderBy: { createdAt: "desc" }, include: { user: { select: { name: true } } } }),
   ]);
   // Deadline agreement (live test, Dec 2026): the question, a waiting request, and Ask for more time.
   const ask = dateState(t);
@@ -1077,6 +1051,17 @@ async function TaskPanel({
   const askingMore = moreTime && formMode === "more";
   const menu: MenuItem[] = [];
   if (moreTime) menu.push({ label: "Ask for more time", note: `${t.assignedBy.name} answers once, before the deadline`, href: panelHref({ form: "more" }) });
+  // Edit, delete and cancel (live test, Dec 2026).
+  const admin = { isAssigner: r.isAssigner, isAdmin: r.isAdmin };
+  const rounds = detail.rounds.length;
+  const editable = canEditTask(t.status, admin);
+  const deletable = canDeleteTask(t.status, rounds, admin);
+  const cancellable = canCancelTask(t.status, rounds, admin);
+  if (editable) menu.push({ label: "Edit task", note: "Deadline and assignee · logged in Activity", href: panelHref({ form: "edit" }) });
+  if (deletable) menu.push({ label: "Delete task", note: "Nothing has been submitted yet", href: panelHref({ form: "delete" }), danger: true });
+  else if (cancellable) menu.push({ label: "Cancel task", note: `Needs a reason · can be restored for ${RESTORE_DAYS} days`, href: panelHref({ form: "cancel" }), danger: true });
+  const others = [t.assignee.name, t.assignedBy.name, t.reviewer?.name].filter((n, i, a): n is string => !!n && n !== user.name && a.indexOf(n) === i);
+  const sees = (one: string, many: string) => (others.length ? `${others.join(" and ")}${others.length > 1 ? many : one}` : "");
   const dueNotes: string[] = [];
   if (ask === "ask" && !r.isAssignee) dueNotes.push(`Waiting for ${t.assignee.name} to confirm`);
   if (ask === "requested" && r.isAssignee) dueNotes.push(`You asked for ${shortDue(t.proposedDeadline!)} · waiting for ${t.assignedBy.name}`);
@@ -1184,25 +1169,7 @@ async function TaskPanel({
               </span>
             ),
           )}
-          {fact(
-            "Assignee",
-            r.isAssigner && REASSIGNABLE_IN_PANEL.includes(t.status) ? (
-              <AutoSubmitSelect
-                action={setAssignee}
-                hidden={{ id: t.id }}
-                name="assigneeId"
-                value={t.assigneeId}
-                label="Assignee"
-                className="w-full"
-                options={[
-                  ...(people.some((p) => p.id === t.assigneeId) ? [] : [{ value: t.assigneeId, label: t.assignee.name }]),
-                  ...people.filter((p) => p.id !== t.reviewerId || p.id === t.assigneeId).map((p) => ({ value: p.id, label: p.name })),
-                ]}
-              />
-            ) : (
-              t.assignee.name
-            ),
-          )}
+          {fact("Assignee", t.assignee.name)}
           {fact(
             "Reviewer",
             r.isAssigner ? (
@@ -1296,11 +1263,63 @@ async function TaskPanel({
           </DateStrip>
         )}
 
-        {t.description && (
-          <p className="border-t border-line-soft px-5 py-4 text-sm whitespace-pre-line text-ink">
-            {t.description}
-          </p>
+        {formMode === "edit" && editable && (
+          <DateStrip>
+            <EditTaskForm
+              action={editTask.bind(null, t.id)}
+              closeHref={panelHref({})}
+              day={dayValue(t.deadline)}
+              time={t.deadlineTime ?? "18:00"}
+              today={today}
+              assigneeId={t.assigneeId}
+              people={[...(people.some((p) => p.id === t.assigneeId) ? [] : [{ id: t.assigneeId, name: t.assignee.name }]), ...people.filter((p) => p.id !== t.reviewerId || p.id === t.assigneeId)]}
+              backlog={t.status === "PIPELINE"}
+              assignee={t.assignee.name}
+              canReassign={REASSIGNABLE_IN_PANEL.includes(t.status)}
+            />
+          </DateStrip>
         )}
+        {formMode === "delete" && deletable && (
+          <DateStrip>
+            <DeleteTaskConfirm id={t.id} action={deleteTaskForever} closeHref={panelHref({})} listHref={closeHref} told={t.assigneeId === user.id ? "" : `${t.assignee.name} won't see it again`} />
+          </DateStrip>
+        )}
+        {formMode === "cancel" && cancellable && (
+          <DateStrip>
+            <CancelTaskForm action={cancelTask.bind(null, t.id)} closeHref={panelHref({})} whoSees={sees(" sees it", " see it") || "shown in Activity"} />
+          </DateStrip>
+        )}
+        {t.status === "CANCELLED" && (
+          <DateStrip>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <p className="flex-1 text-sm text-ink">
+                <b className="font-semibold">Cancelled</b>
+                {t.cancelReason ? `: “${t.cancelReason}”` : ""}. It counts nowhere.
+              </p>
+              {canRestoreTask(t, now, admin) && (
+                <InlineAction action={restoreTask} hidden={{ id: t.id }}>
+                  Restore
+                </InlineAction>
+              )}
+            </div>
+          </DateStrip>
+        )}
+
+        <section className="border-t border-line-soft px-5 py-4">
+          <BriefEditor
+            brief={t.description ?? ""}
+            canEdit={canEditBrief(t.status, admin)}
+            action={updateBrief.bind(null, t.id)}
+            note={[
+              r.isAssignee ? "" : `${t.assignee.name} is told and can see the old version.`,
+              rounds > 0 ? "Work was already submitted on the old brief, so if this adds work, agree a new deadline too." : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            updated={lastBrief ? `Brief updated by ${lastBrief.user.name} · ${formatInstant(lastBrief.createdAt, TIME_ZONE)}` : null}
+            before={lastBrief ? lastBrief.note || null : null}
+          />
+        </section>
 
         {blocking ? (
           <PanelSection title="Block this task" tint>
@@ -1446,31 +1465,7 @@ async function TaskPanel({
                 formatDayIn(t.assignedDate, TIME_ZONE)
               ),
             )}
-            {scheduleRow(
-              "Deadline",
-              r.isAssigner ? (
-                <AutoSubmitDate
-                  action={setTaskDates}
-                  hidden={{ id: t.id }}
-                  name="deadline"
-                  value={t.deadline ? dateDay(t.deadline) : ""}
-                  label="Deadline date"
-                />
-              ) : (
-                formatDate(t.deadline)
-              ),
-              r.isAssigner ? (
-                <TimeSelect
-                  action={setDeadlineTime}
-                  id={t.id}
-                  name="deadlineTime"
-                  value={t.deadlineTime}
-                  label="Deadline time"
-                />
-              ) : (
-                formatTimeSlot(t.deadlineTime)
-              ),
-            )}
+            {scheduleRow("Deadline", dueFull)}
             {scheduleRow(
               "1st submission",
               formatDate(t.firstSubmittedDate),

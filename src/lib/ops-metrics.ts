@@ -14,8 +14,13 @@ export const PIPELINE_STATUS_LABEL: Record<TaskStatus, string> = {
   ON_HOLD: "On hold",
   COMPLETED: "Done",
   DECLINED: "Declined",
+  CANCELLED: "Cancelled",
 };
 export const PIPELINE_STATUSES = Object.keys(PIPELINE_STATUS_LABEL) as TaskStatus[];
+
+/** Declined or cancelled: counted nowhere (not open, not done, not late). */
+export const isVoid = (s: TaskStatus | null | undefined) => s === "DECLINED" || s === "CANCELLED";
+export const VOID_STATUSES: TaskStatus[] = ["DECLINED", "CANCELLED"];
 
 /** Waiting on a reviewer or the client. */
 export const isInReview = (s: TaskStatus | null | undefined) => s === "PENDING_APPROVAL" || s === "CLIENT_REVIEW";
@@ -233,7 +238,7 @@ export function totalReviewWaitHours(events: { createdAt: Date; fromStatus: Task
  * if after it, Overdue if the deadline passed with no submission yet. Open = not yet due.
  */
 export function sheetSla(t: SheetTask, now: Date, timeZone: string): Sla {
-  if (t.status === "DECLINED") return "NOT_COUNTED";
+  if (isVoid(t.status)) return "NOT_COUNTED";
   const due = sheetInstant(t.deadline, t.deadlineTime, timeZone);
   if (!due) return "NO_DUE_DATE";
   const sub = firstSubmissionAt(t, timeZone);
@@ -264,7 +269,7 @@ export function pipelineSummary(tasks: SheetTask[], now: Date, timeZone: string)
 
 /** Completed tasks / all tasks except declined ones (A, sheet's Completion Rate). */
 export function completionPct(tasks: Pick<MetricTask, "status">[]): number | null {
-  const counted = tasks.filter((t) => t.status !== "DECLINED");
+  const counted = tasks.filter((t) => !isVoid(t.status));
   return counted.length ? (counted.filter((t) => t.status === "COMPLETED").length / counted.length) * 100 : null;
 }
 
@@ -324,6 +329,7 @@ export type DueText = { label: string; tone: DueTone };
  */
 export function dueText(t: SheetTask & { blockerName?: string | null }, now: Date, timeZone: string): DueText {
   if (t.status === "DECLINED") return { label: "Declined", tone: "grey" };
+  if (t.status === "CANCELLED") return { label: "Cancelled", tone: "grey" };
   if (t.status === "ON_HOLD") return { label: t.blockerName ? `Blocked · ${t.blockerName.toLowerCase()}` : "Blocked", tone: "red" };
   if (t.status === "COMPLETED") {
     // The same rule as on-time everywhere (sheetSla): 1st submission against the deadline date and time.
@@ -365,7 +371,7 @@ export function stageDurations(
     stage = e.toStatus!;
     since = e.createdAt;
   }
-  if (t.status !== "COMPLETED" && t.status !== "DECLINED") totals.set(stage, (totals.get(stage) ?? 0) + span(stage, since, now));
+  if (t.status !== "COMPLETED" && !isVoid(t.status)) totals.set(stage, (totals.get(stage) ?? 0) + span(stage, since, now));
   return PIPELINE_STATUSES.filter((s) => totals.has(s)).map((s) => ({ status: s, hours: totals.get(s)! }));
 }
 

@@ -17,6 +17,7 @@ const STAGE_SHADE: Record<TaskStatus, string> = {
   ON_HOLD: "bg-bad",
   COMPLETED: "bg-good",
   DECLINED: "bg-sunken",
+  CANCELLED: "bg-sunken",
 };
 
 export const when = (d: Date) => d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: TIME_ZONE });

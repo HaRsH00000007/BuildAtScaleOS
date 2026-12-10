@@ -25,6 +25,8 @@ const ACTION_TEXT: Record<string, string> = {
   client_review: "sent it to client review",
   done: "marked it as done",
   leave: "updated it for a leave",
+  cancel: "cancelled it",
+  restore: "restored it",
 };
 
 type DetailTask = SheetTask & { id: string; revisionCount: number; assigneeId: string; reviewerId: string | null; assignedById: string };
@@ -62,14 +64,16 @@ export async function loadTaskDetail(task: DetailTask, now: Date) {
       text:
         e.kind === "STATUS"
           ? (ACTION_TEXT[e.action ?? ""] ?? e.action ?? "changed it")
-          : e.kind === "DEADLINE"
+          : e.kind === "BRIEF"
+            ? "updated the brief"
+            : e.kind === "DEADLINE"
             ? (DEADLINE_TEXT[e.action ?? ""] ?? "changed the deadline")
             : e.kind === "PRIORITY"
               ? `changed the priority (${e.note})`
               : e.kind === "REVIEWER"
                 ? (e.note ?? "changed the reviewer")
                 : `updated the blocker: ${e.note}`,
-      note: e.kind === "STATUS" || e.kind === "DEADLINE" ? e.note : null,
+      note: e.kind === "STATUS" || e.kind === "DEADLINE" ? e.note : e.kind === "BRIEF" ? `Before: ${e.note || "no brief"}` : null,
     })),
     ...comments.map((c) => ({ id: c.id, at: c.createdAt, who: c.user.name, kind: "comment" as const, text: c.body })),
   ].sort((a, b) => b.at.getTime() - a.at.getTime());

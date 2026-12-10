@@ -11,6 +11,7 @@ import { todayUtc } from "@/lib/org";
 import { projectHealth, STATUS_COLOR, statusBreakdown } from "@/lib/project-health";
 import type { ProjectStatus } from "@/lib/ops-portfolio";
 import { withParams } from "@/lib/url";
+import { isVoid } from "@/lib/ops-metrics";
 import { AutoSubmitSelect } from "../ops/pipeline/pipeline-forms";
 import { addMember, deleteFinanceEntry, deleteProjectFile, removeMember } from "./actions";
 import { setTaskWorkstream } from "./workspace-actions";
@@ -40,7 +41,7 @@ export const PLACEHOLDER_TABS: Partial<Record<Tab, string>> = {
   notes: "Keep project notes and checklists everyone on the project can see.",
 };
 
-const OPEN: Prisma.EnumTaskStatusFilter = { notIn: ["COMPLETED", "DECLINED"] };
+const OPEN: Prisma.EnumTaskStatusFilter = { notIn: ["COMPLETED", "DECLINED", "CANCELLED"] };
 const DAY = 86_400_000;
 
 type OverviewProject = { id: string; status: ProjectStatus; startDate: Date; endDate: Date | null; description: string | null };
@@ -58,7 +59,7 @@ export async function OverviewTab({ project, month }: { project: OverviewProject
   const c = counts.map((x) => ({ status: x.status, count: x._count._all }));
   const health = projectHealth({ status: project.status, startDate: project.startDate, endDate: project.endDate, counts: c, overdueTasks: overdue, now: today });
   const breakdown = statusBreakdown(c);
-  const open = breakdown.rows.filter((r) => r.status !== "COMPLETED" && r.status !== "DECLINED").reduce((s, r) => s + r.count, 0);
+  const open = breakdown.rows.filter((r) => r.status !== "COMPLETED" && !isVoid(r.status)).reduce((s, r) => s + r.count, 0);
 
   return (
     <div className="space-y-4">
