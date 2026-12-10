@@ -90,10 +90,25 @@ export function leaveOn(cal: WorkCalendar, userId: string | null, day: string): 
   return userId ? cal.leave.get(userId)?.find((l) => l.from <= day && day <= l.to) : undefined;
 }
 
-/** The stretches of a day a person's clock runs, in minutes after midnight. */
+/** Hours that end before they start run overnight, e.g. 8 PM to 2 AM (live test, Dec 2026). */
+export const isOvernight = (h: DayHours) => h.end < h.start;
+
+/**
+ * The stretches of a day a person's clock runs, in minutes after midnight. An overnight shift belongs to the day it
+ * starts: it runs to midnight on that day and its tail (midnight to the end time) counts on the next calendar day.
+ * Leave on the shift's day removes the whole shift.
+ */
 export function windowsOn(cal: WorkCalendar, userId: string | null, day: string): DayHours[] {
-  if (!isWorkingDay(cal, day)) return [];
+  const prev = addDays(day, -1);
+  const ph = hoursOn(cal, userId, prev);
+  const tail = isWorkingDay(cal, prev) && isOvernight(ph) && !leaveOn(cal, userId, prev) && ph.end > 0 ? [{ start: 0, end: ph.end }] : [];
+  if (!isWorkingDay(cal, day)) return tail;
   const h = hoursOn(cal, userId, day);
+  if (isOvernight(h)) return leaveOn(cal, userId, day) ? tail : [...tail, { start: h.start, end: 24 * 60 }];
+  return [...tail, ...dayWindows(cal, userId, day, h)];
+}
+
+function dayWindows(cal: WorkCalendar, userId: string | null, day: string, h: DayHours): DayHours[] {
   if (h.end <= h.start) return [];
   const off = leaveOn(cal, userId, day);
   if (!off) return [h];

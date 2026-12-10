@@ -112,13 +112,15 @@ export function buildReport(input: {
 }): ReportContent {
   const { tasks, weekStart, now, timeZone, choice } = input;
   const end = addDays(weekStart, 6);
+  const today = dayIn(now, timeZone);
   const shown = tasks.filter((t) => !isVoid(t.status) && visible(t, choice));
   const done = doneInWeek(shown, weekStart, timeZone).map((t) => ({ id: t.id, title: t.title, meta: doneMeta(t, now, timeZone) }));
   const next = shown
     .filter((t) => t.status !== "COMPLETED" && t.deadline && dateDay(t.deadline) <= addDays(end, UPCOMING_DAYS))
     .sort((a, b) => a.deadline!.getTime() - b.deadline!.getTime())
     .slice(0, 5)
-    .map((t) => ({ id: t.id, title: t.title, meta: `due ${short(dateDay(t.deadline!))}` }));
+    // Past their date: shown as overdue, not as coming up (live test, Dec 2026).
+    .map((t) => ({ id: t.id, title: t.title, meta: dateDay(t.deadline!) < today ? `overdue, was due ${short(dateDay(t.deadline!))}` : `due ${short(dateDay(t.deadline!))}` }));
   const actions = clientActions(shown);
 
   // Delivered and on time: the month the week ends in, counted the same way as the pipeline.

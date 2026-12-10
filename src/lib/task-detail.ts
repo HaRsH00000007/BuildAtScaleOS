@@ -17,6 +17,8 @@ const ACTION_TEXT: Record<string, string> = {
   deny: "declined it",
   hold: "blocked it",
   resume: "resumed it",
+  unblock: "unblocked it",
+  still_on: "said they're still working on it",
   complete: "submitted it for review",
   approve: "approved it",
   reject: "requested changes",
@@ -73,7 +75,7 @@ export async function loadTaskDetail(task: DetailTask, now: Date) {
               : e.kind === "REVIEWER"
                 ? (e.note ?? "changed the reviewer")
                 : `updated the blocker: ${e.note}`,
-      note: e.kind === "STATUS" || e.kind === "DEADLINE" ? e.note : e.kind === "BRIEF" ? `Before: ${e.note || "no brief"}` : null,
+      note: e.kind === "STATUS" ? (e.note ? `“${e.note}”` : null) : e.kind === "DEADLINE" ? e.note : e.kind === "BRIEF" ? `Before: ${e.note || "no brief"}` : null,
     })),
     ...comments.map((c) => ({ id: c.id, at: c.createdAt, who: c.user.name, kind: "comment" as const, text: c.body })),
   ].sort((a, b) => b.at.getTime() - a.at.getTime());

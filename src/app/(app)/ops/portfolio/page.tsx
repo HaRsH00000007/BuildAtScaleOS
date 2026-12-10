@@ -37,7 +37,7 @@ export default async function OpsPortfolioPage({ searchParams }: { searchParams:
       include: { client: { select: { name: true } }, members: { where: { role: "MANAGER" }, select: { user: { select: { name: true } } } } },
     }),
     db.task.groupBy({ by: ["projectId", "status"], where: f.month !== "all" ? dueMonthWhere(f.month) : {}, _count: { _all: true } }),
-    db.client.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db.client.findMany({ where: { archivedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.user.findMany({ where: { projectMembers: { some: { role: "MANAGER" } } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     // Same rule as canManageProject, loaded once for the whole table.
     can(user, "projects.manage") && !can(user, "projects.view_all")

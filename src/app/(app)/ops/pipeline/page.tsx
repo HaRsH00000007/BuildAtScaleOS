@@ -76,6 +76,7 @@ import {
   addComment,
   blockTask,
   decideReview,
+  markDoneWithLink,
   moveTask,
   answerDateRequest,
   cancelTask,
@@ -99,6 +100,7 @@ import {
   BlockerForm,
   CommentForm,
   CopyLinkButton,
+  FinalLinkForm,
   FilterForm,
   NotesForm,
   PreviewLinkCell,
@@ -157,7 +159,8 @@ const SHEET_SLA_LABEL: Record<Sla, string> = {
 const ACTION_LABEL: Record<TaskAction, string> = {
   start: "Start",
   deny: "Decline",
-  hold: "Block",
+  hold: "Mark blocked",
+  unblock: "Unblock",
   resume: "Resume",
   complete: "Submit for review",
   approve: "Approve",
@@ -200,6 +203,7 @@ function StatusSelect({
   actions,
   panelHref,
   blockHref,
+  doneHref,
 }: {
   id: string;
   code: string;
@@ -207,6 +211,7 @@ function StatusSelect({
   actions: TaskAction[];
   panelHref: string;
   blockHref: string;
+  doneHref: string;
 }) {
   if (!actions.length)
     return (
@@ -221,6 +226,8 @@ function StatusSelect({
   // Submitting needs the preview link; requesting changes needs feedback: both are filled in on the panel.
   if (actions.includes("complete")) links.complete = panelHref;
   if (actions.includes("reject")) links.reject = panelHref;
+  // Mark as done from Revisions asks for the final link first.
+  if (status === "REJECTED" && actions.includes("done")) links.done = doneHref;
   return (
     <AutoSubmitSelect
       key={status} // fresh dropdown once the move lands
@@ -320,6 +327,7 @@ export default async function TasksPage({
       include: taskInclude,
     }),
     db.client.findMany({
+      where: { archivedAt: null },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),
@@ -830,6 +838,7 @@ export default async function TasksPage({
                               task: t.code,
                               block: "1",
                             })}
+                            doneHref={href({ ...base, task: t.code, form: "done" })}
                           />
                         </td>
                         <td className={td}>
@@ -1074,7 +1083,7 @@ async function TaskPanel({
     TIME_ZONE,
   );
   const canEditBlocker =
-    t.status === "ON_HOLD" && (r.isAssignee || r.isAssigner);
+    t.status === "ON_HOLD" && (r.isAssignee || r.isAssigner || r.isReviewer || r.isAdmin);
   const canEditNotes = r.isAssignee || r.isAssigner || r.isReviewer;
   const blocking = blockMode && actions.includes("hold");
   const canSubmit = actions.includes("complete");
@@ -1146,6 +1155,7 @@ async function TaskPanel({
               actions={actions}
               panelHref={panelHref({})}
               blockHref={panelHref({ block: "1" })}
+              doneHref={panelHref({ form: "done" })}
             />,
           )}
           {fact(
@@ -1321,11 +1331,16 @@ async function TaskPanel({
           />
         </section>
 
-        {blocking ? (
+        {formMode === "done" && t.status === "REJECTED" && actions.includes("done") ? (
+          <PanelSection tint>
+            <FinalLinkForm action={markDoneWithLink.bind(null, t.id)} cancelHref={panelHref({})} />
+          </PanelSection>
+        ) : blocking ? (
           <PanelSection title="Block this task" tint>
             <BlockerForm
               action={blockTask.bind(null, t.id)}
               blockerTypes={blockerTypes}
+              allowNew={can(user, "people.manage")}
               submitLabel="Block task"
             />
           </PanelSection>
@@ -1381,10 +1396,10 @@ async function TaskPanel({
         {otherActions.length > 0 && !blocking && (
           <div className="flex flex-wrap gap-1.5 border-t border-line-soft px-5 py-4">
             {otherActions.map((a) =>
-              a === "hold" ? (
+              a === "hold" || (a === "done" && t.status === "REJECTED") ? (
                 <LinkButton
                   key={a}
-                  href={panelHref({ block: "1" })}
+                  href={a === "hold" ? panelHref({ block: "1" }) : panelHref({ form: "done" })}
                   variant="secondary"
                   size="sm"
                   scroll={false}
@@ -1414,6 +1429,7 @@ async function TaskPanel({
                 key={t.blockerTypeId} // remount after a save so the select shows the saved (possibly new) reason
                 action={updateBlocker.bind(null, t.id)}
                 blockerTypes={blockerTypes}
+                allowNew={can(user, "people.manage")}
                 initial={{
                   blockerTypeId: t.blockerTypeId,
                   blockerNote: t.blockerNote,
@@ -1510,8 +1526,8 @@ async function TaskPanel({
         </PanelSection>
 
         <PanelSection title="Activity">
-          <ActivityFeed items={detail.activity} />
-          <CommentForm action={addComment.bind(null, t.id)} />
+          <ActivityFeed items={detail.activity} people={people.map((p) => p.name)} />
+          <CommentForm action={addComment.bind(null, t.id)} people={people.filter((p) => p.id !== user.id).map((p) => p.name)} />
         </PanelSection>
 
         <div className="border-t border-line-soft px-5 py-5">

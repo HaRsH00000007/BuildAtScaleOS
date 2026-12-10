@@ -38,6 +38,8 @@ export async function taskFormOptions(user: CurrentUser) {
     taskTypes: taskTypes.map((t) => ({ id: t.id, name: t.name, department: t.department.name })),
     assetFormats: assetFormats.map((a) => a.name),
     blockerTypes,
+    // Only admins add to the shared lists (live test, Dec 2026: members' "test format" entries ended up in them).
+    canAddLists: can(user, "people.manage"),
     people,
     priorityLabels,
   };

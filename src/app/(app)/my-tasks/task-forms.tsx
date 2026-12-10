@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { useFormStatus } from "react-dom";
-import { ActionForm, Field, SubmitButton } from "@/components/forms";
+import { ActionForm, useFormPending, Field, SubmitButton } from "@/components/forms";
 import { buttonClass, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
 import { NEW_OPTION } from "@/lib/list-names";
@@ -38,7 +37,7 @@ type TaskValues = {
 const orgToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
 function CreateButton({ label }: { label: string }) {
-  const { pending } = useFormStatus();
+  const pending = useFormPending();
   return (
     <button type="submit" disabled={pending} className={buttonClass("primary")}>
       {pending ? "Saving…" : label}
@@ -63,6 +62,7 @@ export function TaskForm({
     blockerTypes: { id: string; name: string }[];
     people: { id: string; name: string }[];
     priorityLabels?: Record<Priority, string>;
+    canAddLists?: boolean;
   };
   task?: TaskValues;
   defaultProjectId?: string;
@@ -221,7 +221,7 @@ export function TaskForm({
                       {a}
                     </option>
                   ))}
-                  <option value={NEW_OPTION}>+ Add new format…</option>
+                  {options.canAddLists && <option value={NEW_OPTION}>+ Add new format…</option>}
                 </select>
                 {assetFormat === NEW_OPTION && (
                   <>

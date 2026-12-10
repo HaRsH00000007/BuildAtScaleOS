@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { AuthorizationError, getCurrentUser, type CurrentUser } from "@/lib/auth";
+import { AuthorizationError, can, getCurrentUser, type CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formObject, fromZod, toActionError, type ActionState } from "@/lib/actions";
 import { PRIORITIES, sheetInstant, TIME_SLOTS } from "@/lib/ops-metrics";
@@ -88,6 +88,7 @@ async function checkTaskInput(user: CurrentUser, data: TaskInput): Promise<Actio
     if (!reviewer) return fieldError("reviewerId", "Choose an active team member");
   }
   if (data.assetFormat === NEW_OPTION) {
+    if (!can(user, "people.manage")) return fieldError("assetFormat", "Only an admin can add a new format. Pick one from the list.");
     const typed = cleanName(data.newAssetFormat);
     if (!typed) return fieldError("newAssetFormat", "Type the new asset format (2 to 60 characters)");
     return { assetFormat: (await findOrCreateAssetFormat(typed)).name };

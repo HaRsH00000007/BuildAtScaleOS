@@ -10,7 +10,7 @@ export default async function NewProjectPage({ searchParams }: { searchParams: S
   const user = await requirePermission("projects.manage");
   const params = await readParams(searchParams);
   const [clients, people, departments] = await Promise.all([
-    db.client.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db.client.findMany({ where: { archivedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.user.findMany({ where: { status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true, departmentId: true, designation: true } }),
     db.department.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);

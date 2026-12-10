@@ -8,15 +8,18 @@
 // a task in Client Review is then approved or sent back the same way.
 
 export type TaskStatus = "PIPELINE" | "IN_PROGRESS" | "PENDING_APPROVAL" | "COMPLETED" | "ON_HOLD" | "REJECTED" | "DECLINED" | "CLIENT_REVIEW" | "CANCELLED";
-export type TaskAction = "start" | "deny" | "hold" | "complete" | "approve" | "reject" | "revert" | "resume" | "client_review" | "done";
+export type TaskAction = "start" | "deny" | "hold" | "unblock" | "complete" | "approve" | "reject" | "revert" | "resume" | "client_review" | "done";
 export type TaskCommand = TaskAction | "edit" | "delete" | "reassign";
-type Actor = "assignee" | "assigner" | "either" | "reviewer" | "final_reviewer";
+type Actor = "assignee" | "assigner" | "either" | "reviewer" | "final_reviewer" | "anyone_on_task";
 
 const TRANSITIONS: Record<TaskAction, { from: TaskStatus[]; to: TaskStatus; by: Actor; label: string }> = {
   start: { from: ["PIPELINE"], to: "IN_PROGRESS", by: "assignee", label: "Start" },
   deny: { from: ["PIPELINE"], to: "DECLINED", by: "assignee", label: "Deny" },
-  hold: { from: ["IN_PROGRESS"], to: "ON_HOLD", by: "assignee", label: "Hold" },
-  resume: { from: ["ON_HOLD", "REJECTED"], to: "IN_PROGRESS", by: "assignee", label: "Resume" },
+  // One "Blocked" (live test, Dec 2026: Hold and Block were two buttons for the same thing). The assignee, whoever
+  // assigned it, its reviewer or an admin can mark it blocked while it is being worked on, and unblock it again.
+  hold: { from: ["PIPELINE", "IN_PROGRESS", "REJECTED"], to: "ON_HOLD", by: "anyone_on_task", label: "Mark blocked" },
+  unblock: { from: ["ON_HOLD"], to: "IN_PROGRESS", by: "anyone_on_task", label: "Unblock" },
+  resume: { from: ["REJECTED"], to: "IN_PROGRESS", by: "assignee", label: "Resume" },
   complete: { from: ["PIPELINE", "IN_PROGRESS"], to: "PENDING_APPROVAL", by: "either", label: "Complete" },
   approve: { from: ["PENDING_APPROVAL", "CLIENT_REVIEW"], to: "COMPLETED", by: "reviewer", label: "Approve" },
   reject: { from: ["PENDING_APPROVAL", "CLIENT_REVIEW"], to: "REJECTED", by: "reviewer", label: "Reject" },
@@ -68,7 +71,9 @@ const isDecider = (ctx: TaskActorContext) => {
 };
 
 const permitted = (by: Actor, ctx: TaskActorContext) =>
-  by === "either"
+  by === "anyone_on_task"
+    ? ctx.isAssignee || ctx.isAssigner || !!ctx.isReviewer || !!ctx.isAdmin
+    : by === "either"
     ? ctx.isAssignee || ctx.isAssigner
     : by === "assignee"
       ? ctx.isAssignee
@@ -111,7 +116,7 @@ export function applyAction(status: TaskStatus, action: TaskAction, ctx: TaskAct
 }
 
 /** The timer runs while a task is In Progress (demo shows "Started at …" with a running clock). */
-export const TIMER_STARTS: TaskAction[] = ["start", "resume", "revert"];
+export const TIMER_STARTS: TaskAction[] = ["start", "resume", "unblock", "revert"];
 export const TIMER_STOPS: TaskAction[] = ["hold", "complete", "done"];
 
 /** Hours between two instants, rounded to the minute and capped at 24 h per stint. */

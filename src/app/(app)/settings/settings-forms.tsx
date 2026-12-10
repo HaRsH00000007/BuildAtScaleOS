@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { ActionForm, Field, SubmitButton } from "@/components/forms";
+import { ActionForm, Field, SubmitButton, keepValuesOnSubmit } from "@/components/forms";
 import { PeoplePicker } from "@/components/people-picker";
 import { buttonClass, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
@@ -88,7 +88,7 @@ export function ProfileForm({ action, profile }: { action: (s: ActionState, f: F
   }, {});
   const [summary, setSummary] = useState(profile.morningSummary);
   return (
-    <form action={formAction} className="max-w-xl space-y-5">
+    <form onSubmit={keepValuesOnSubmit(formAction)} className="max-w-xl space-y-5">
       <Field label="WhatsApp number" name="phone" error={state.fieldErrors?.phone}>
         <input id="phone" name="phone" defaultValue={profile.phone ?? ""} placeholder="+91 98xxx xxxxx" className="input" />
       </Field>

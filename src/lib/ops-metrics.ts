@@ -22,6 +22,9 @@ export const PIPELINE_STATUSES = Object.keys(PIPELINE_STATUS_LABEL) as TaskStatu
 export const isVoid = (s: TaskStatus | null | undefined) => s === "DECLINED" || s === "CANCELLED";
 export const VOID_STATUSES: TaskStatus[] = ["DECLINED", "CANCELLED"];
 
+/** A project still running after its due date (live test, Dec 2026: November projects still showed as Active). */
+export const isPastDue = (p: { status: string; endDate: Date | null }, today: string) => (p.status === "ACTIVE" || p.status === "ON_HOLD") && !!p.endDate && dateDay(p.endDate) < today;
+
 /** Waiting on a reviewer or the client. */
 export const isInReview = (s: TaskStatus | null | undefined) => s === "PENDING_APPROVAL" || s === "CLIENT_REVIEW";
 

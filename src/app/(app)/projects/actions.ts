@@ -192,7 +192,11 @@ export async function createClientInline(_: InlineClientState, formData: FormDat
     await assertPermission("clients.manage");
     const parsed = inlineClientSchema.safeParse(formObject(formData));
     if (!parsed.success) return fromZod(parsed.error);
-    const client = await db.client.create({ data: { name: parsed.data.name, notes: parsed.data.notes ?? null, email: parsed.data.email ?? null, phone: parsed.data.phone ?? null } });
+    const taken = new Set((await db.client.findMany({ select: { code: true, name: true } })).map((c) => (c.code ?? c.name.replace(/[^A-Za-z0-9]/g, "").slice(0, 3)).toUpperCase()));
+    const base = parsed.data.name.replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase() || "CLI";
+    let code = base;
+    for (let n = 2; taken.has(code) && n < 100; n++) code = `${base}${n}`;
+    const client = await db.client.create({ data: { name: parsed.data.name, code, notes: parsed.data.notes ?? null, email: parsed.data.email ?? null, phone: parsed.data.phone ?? null } });
     revalidatePath("/clients");
     return { client: { id: client.id, name: client.name } };
   } catch (err) {

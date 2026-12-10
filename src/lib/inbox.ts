@@ -80,9 +80,9 @@ export async function loadInbox(user: CurrentUser, now = new Date()): Promise<In
       orderBy: { createdAt: "desc" },
       take: LIMIT,
     }),
-    // Changes to my task by someone else: the brief, a cancel or a restore.
+    // Changes to my task by someone else: the brief, a reopen, a cancel or a restore.
     db.taskEvent.findMany({
-      where: { createdAt: { gte: since }, userId: { not: user.id }, task: { assigneeId: user.id }, OR: [{ kind: "BRIEF" }, { kind: "STATUS", action: { in: ["cancel", "restore"] } }] },
+      where: { createdAt: { gte: since }, userId: { not: user.id }, task: { assigneeId: user.id }, OR: [{ kind: "BRIEF" }, { kind: "STATUS", action: { in: ["cancel", "restore", "revert"] } }] },
       select: { id: true, kind: true, action: true, note: true, createdAt: true, user: { select: { name: true } }, task: { select: { code: true, title: true } } },
       orderBy: { createdAt: "desc" },
       take: LIMIT,
@@ -107,11 +107,21 @@ export async function loadInbox(user: CurrentUser, now = new Date()): Promise<In
       key: `chg-${e.id}`,
       kind: "assigned",
       who: e.user.name,
-      text: e.kind === "BRIEF" ? `updated the brief of ${e.task.title}` : e.action === "cancel" ? `cancelled ${e.task.title}: "${quote(e.note ?? "")}"` : `restored ${e.task.title}`,
+      text:
+        e.kind === "BRIEF"
+          ? `updated the brief of ${e.task.title}`
+          : e.action === "cancel"
+            ? `cancelled ${e.task.title}: "${quote(e.note ?? "")}"`
+            : e.action === "revert"
+              ? `reopened ${e.task.title}${e.note ? `: "${quote(e.note)}"` : ""}`
+              : `restored ${e.task.title}`,
       at: e.createdAt,
       href: taskHref(e.task.code),
     });
-  for (const c of mentions) items.push({ key: `men-${c.id}`, kind: "mention", who: c.user.name, text: `mentioned you on ${c.task.title}: "${quote(c.body)}"`, at: c.createdAt, href: taskHref(c.task.code) });
+  // "@Sam" must not catch "@Samson": the name has to end there.
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const mentionRe = new RegExp(`@(?:${esc(user.name)}|${esc(first)})(?![\\p{L}])`, "iu");
+  for (const c of mentions.filter((m) => mentionRe.test(m.body))) items.push({ key: `men-${c.id}`, kind: "mention", who: c.user.name, text: `mentioned you on ${c.task.title}: "${quote(c.body)}"`, at: c.createdAt, href: taskHref(c.task.code) });
   for (const t of assigned) {
     const asking = dateState(t) === "ask";
     items.push({

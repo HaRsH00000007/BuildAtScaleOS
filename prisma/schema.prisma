@@ -157,6 +157,7 @@ model Client {
   contacts         ClientContact[]
   projects         Project[]
   sharedProjects   ProjectClient[]
+  archivedAt       DateTime? // put away: hidden from lists, pickers and weekly reports; its projects and tasks stay
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @updatedAt
   reports          ClientReport[]

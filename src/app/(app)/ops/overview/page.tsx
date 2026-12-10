@@ -78,7 +78,7 @@ export default async function OpsOverviewPage({ searchParams }: { searchParams: 
       where: all ? {} : projectMonthWhere(f.month),
       include: { client: { select: { id: true, name: true } }, members: { where: { role: "MANAGER" }, select: { user: { select: { id: true, name: true } } } } },
     }),
-    db.client.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db.client.findMany({ where: { archivedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.user.findMany({ where: { projectMembers: { some: { role: "MANAGER" } } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);
 

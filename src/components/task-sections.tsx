@@ -139,15 +139,39 @@ export function DeliveryTrio({ kpis, assignee }: { kpis: TaskDetail["kpis"]; ass
 }
 
 /** Status changes and comments, newest first. */
-export function ActivityFeed({ items }: { items: TaskDetail["activity"] }) {
+/** A comment with its @mentions highlighted (only names of real people count). */
+function CommentText({ text, people }: { text: string; people: string[] }) {
+  const names = [...people].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!names.length) return <>{text}</>;
+  const parts = text.split(new RegExp(`(@(?:${names.join("|")}))`, "g"));
+  return (
+    <>
+      {parts.map((p, i) =>
+        i % 2 ? (
+          <span key={i} className="rounded bg-warn-tint px-0.5 font-medium text-warn">
+            {p}
+          </span>
+        ) : (
+          p
+        ),
+      )}
+    </>
+  );
+}
+
+export function ActivityFeed({ items, people = [] }: { items: TaskDetail["activity"]; people?: string[] }) {
   if (!items.length) return <p className="mb-3 text-sm text-muted">No activity yet.</p>;
   return (
     <ol className="mb-4 space-y-2.5 text-sm">
       {items.map((a) => (
         <li key={a.id} className={cx(a.kind === "comment" && "rounded-[10px] bg-sunken/70 px-3 py-2")}>
           <span className="font-medium text-ink">{a.who}</span> <span className={a.kind === "comment" ? "text-ink whitespace-pre-line" : "text-muted"}>{a.kind === "comment" ? "" : a.text}</span>
-          {a.kind === "comment" && <div className="mt-0.5 whitespace-pre-line text-ink">{a.text}</div>}
-          {a.note && <div className="text-[13px] text-ink">“{a.note}”</div>}
+          {a.kind === "comment" && (
+            <div className="mt-0.5 whitespace-pre-line text-ink">
+              <CommentText text={a.text} people={people} />
+            </div>
+          )}
+          {a.note && <div className="text-[13px] whitespace-pre-line text-ink">{a.note}</div>}
           <div className="text-xs text-muted">{when(a.at)}</div>
         </li>
       ))}

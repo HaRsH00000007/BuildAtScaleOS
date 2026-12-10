@@ -57,7 +57,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Sea
         events: { where: { toStatus: { not: null } }, select: { createdAt: true, fromStatus: true, toStatus: true }, orderBy: { createdAt: "asc" } },
       },
     }),
-    db.client.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db.client.findMany({ where: { archivedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.department.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.user.findMany({ where: { status: "ACTIVE", ...(team ? { departmentId: team } : {}) }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     loadWorkCalendar(),

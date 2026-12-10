@@ -31,7 +31,7 @@ function refresh() {
   revalidatePath("/projects");
 }
 
-const SIMPLE_ACTIONS = ["start", "deny", "resume", "complete", "approve", "reject", "revert", "client_review", "done"] as const;
+const SIMPLE_ACTIONS = ["start", "deny", "resume", "unblock", "complete", "approve", "reject", "revert", "client_review", "done"] as const;
 
 export async function moveTask(formData: FormData) {
   const user = await assertPermission("ops.view");
@@ -55,9 +55,12 @@ const blockerSchema = z
   });
 
 /** Validates the blocker form and resolves (or adds) its reason. */
-async function readBlocker(formData: FormData, userId: string) {
+async function readBlocker(formData: FormData, user: CurrentUser) {
+  const userId = user.id;
   const parsed = blockerSchema.safeParse(formObject(formData));
   if (!parsed.success) return { error: fromZod(parsed.error) };
+  if (parsed.data.blockerTypeId === NEW_BLOCKER && !can(user, "people.manage"))
+    return { error: { error: "Please fix the highlighted fields.", fieldErrors: { blockerTypeId: ["Only an admin can add a new reason. Pick one from the list."] } } satisfies ActionState };
   const type = await resolveBlockerType(parsed.data.blockerTypeId, parsed.data.newBlocker, userId);
   if (!type) return { error: { error: "Please fix the highlighted fields.", fieldErrors: { blockerTypeId: ["Choose why it is blocked"] } } satisfies ActionState };
   return { type, blocker: { blockerTypeId: type.id, blockerNote: parsed.data.blockerNote || undefined, clientAction: parsed.data.clientAction || undefined } };
@@ -67,7 +70,7 @@ async function readBlocker(formData: FormData, userId: string) {
 export async function blockTask(taskId: string, _: ActionState, formData: FormData): Promise<ActionState> {
   try {
     const user = await assertPermission("ops.view");
-    const read = await readBlocker(formData, user.id);
+    const read = await readBlocker(formData, user);
     if (read.error) return read.error;
     await runTaskAction(user, taskId, "hold", { blocker: read.blocker });
   } catch (err) {
@@ -82,8 +85,8 @@ export async function updateBlocker(taskId: string, _: ActionState, formData: Fo
     const user = await assertPermission("ops.view");
     const task = await db.task.findUniqueOrThrow({ where: { id: taskId } });
     if (task.status !== "ON_HOLD") return { error: "Only blocked tasks have a blocker." };
-    if (task.assigneeId !== user.id && !(await isTaskAssigner(user, task))) throw new AuthorizationError("Only the assignee or whoever assigned the task can change the blocker");
-    const read = await readBlocker(formData, user.id);
+    if (task.assigneeId !== user.id && task.reviewerId !== user.id && !can(user, "settings.manage") && !(await isTaskAssigner(user, task))) throw new AuthorizationError("Only people on the task can change the blocker");
+    const read = await readBlocker(formData, user);
     if (read.error) return read.error;
     const data = { blockerTypeId: read.type.id, blockerNote: read.blocker.blockerNote ?? null, clientAction: read.blocker.clientAction ?? null };
     await db.task.update({ where: { id: taskId }, data: { ...data, events: { create: { userId: user.id, kind: "BLOCKER", note: [read.type.name, data.blockerNote].filter(Boolean).join(": ") } } } });
@@ -281,6 +284,22 @@ const decisionSchema = z
   .refine((d) => d.decision !== "reject" || !!d.feedback, { path: ["feedback"], message: "Say what needs to change" })
   .refine((d) => !d.incomplete || d.decision === "reject", { path: ["incomplete"], message: "An incomplete version can't be approved or sent to the client. Untick it, or press Request changes." });
 
+const finalLinkSchema = z.object({ link: z.string({ required_error: "Paste the final link" }).trim().url("Enter a full link, starting with https://").max(2000) });
+
+/** Mark as done from Revisions: the final link is required, so the final version is on record. */
+export async function markDoneWithLink(taskId: string, _: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const user = await assertPermission("ops.view");
+    const parsed = finalLinkSchema.safeParse(formObject(formData));
+    if (!parsed.success) return fromZod(parsed.error);
+    await runTaskAction(user, taskId, "done", { link: parsed.data.link });
+  } catch (err) {
+    return toActionError(err);
+  }
+  refresh();
+  return {};
+}
+
 /** The reviewer's answer to the latest round: Approve, Request changes (feedback required) or Send to client review. */
 export async function decideReview(taskId: string, _: ActionState, formData: FormData): Promise<ActionState> {
   try {
@@ -313,6 +332,16 @@ export async function addComment(taskId: string, _: ActionState, formData: FormD
 }
 
 // ── Deadline agreement (live test, Dec 2026) ─────────────────────────────────────────────────────────────────────
+
+/** The answer to the two-day nudge: "Still working on this, or blocked?". Recorded so the nudge goes quiet. */
+export async function stillWorking(formData: FormData) {
+  const user = await assertPermission("ops.view");
+  const id = String(formData.get("id"));
+  const task = await db.task.findFirst({ where: { id, assigneeId: user.id, status: "IN_PROGRESS" }, select: { id: true } });
+  if (task) await db.taskEvent.create({ data: { taskId: task.id, userId: user.id, kind: "STATUS", action: "still_on" } });
+  refresh();
+  revalidatePath("/home");
+}
 
 /** The assignee's Yes to "Can you deliver by …?". */
 export async function confirmDeadline(formData: FormData) {

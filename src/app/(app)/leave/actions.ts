@@ -11,6 +11,8 @@ import { approveLeave, declineLeave, undoLeaveDecision } from "@/lib/leave";
 import { dateDay } from "@/lib/ops-metrics";
 import { todayUtc } from "@/lib/org";
 import { loadWorkCalendar } from "@/lib/work-calendar";
+import { otherAdminExists } from "@/lib/admins";
+import { leaveDays } from "@/lib/work-clock";
 import { addDays, formatClock, hoursOn, parseHm } from "@/lib/work-clock";
 
 // Time off and hours (UI handoff, Dec 2026). Anyone asks for time off or different hours for themselves; admins
@@ -51,7 +53,8 @@ const hoursSchema = z
     until: z.string().regex(DAY).optional(),
     note: z.string().max(1000).optional(),
   })
-  .refine((v) => parseHm(v.end) > parseHm(v.start), { message: "The end time must be after the start time.", path: ["end"] })
+  // An end before the start is an overnight shift, e.g. 8 PM to 2 AM.
+  .refine((v) => parseHm(v.end) !== parseHm(v.start), { message: "The start and end times can't be the same.", path: ["end"] })
   .refine((v) => !v.until || v.until >= v.from, { message: "The end date can't be before the start date.", path: ["until"] });
 
 /** Send a time off or different-hours request for approval. */
@@ -82,6 +85,8 @@ export async function requestLeave(_: ActionState, formData: FormData): Promise<
         if (s < h.start || e > h.end) return { error: `Pick hours inside your working hours that day, ${formatClock(h.start)} to ${formatClock(h.end)}.` };
         if (s === h.start && e === h.end) return { error: "Those hours are your whole day. Pick Full day instead." };
       }
+      // Nothing to take off: a Sunday-only or holiday-only request went through (live test, Dec 2026).
+      if (leaveDays(await loadWorkCalendar(), { from: v.from, to: v.to, half }) === 0) return { error: "Those days are already off (Sundays or holidays). Pick at least one working day.", fieldErrors: { from: ["No working days in these dates"] } };
       const overlap = await db.leaveRequest.findFirst({ where: { userId: user.id, kind: "TIME_OFF", status: { in: ["PENDING", "APPROVED"] }, fromDate: { lte: asDate(v.to) }, toDate: { gte: asDate(v.from) } } });
       if (overlap) return { error: "You already have time off asked for or approved on some of these days." };
       const people = new Set((await db.user.findMany({ where: { status: "ACTIVE" }, select: { id: true } })).map((p) => p.id));
@@ -113,22 +118,31 @@ export async function withdrawLeave(formData: FormData) {
 
 // ── Admin: approve, decline, undo ────────────────────────────────────────────────────────────────────────────────
 
+/** An admin's own request goes to the other admin once there is one. */
+async function assertNotOwn(requestId: string, adminId: string) {
+  const req = await db.leaveRequest.findUnique({ where: { id: requestId }, select: { userId: true } });
+  if (req?.userId === adminId && (await otherAdminExists(adminId, "settings.manage"))) throw new AuthorizationError("Another admin decides on your own request.");
+}
+
 export async function approveLeaveRequest(formData: FormData) {
   const admin = await assertPermission("settings.manage");
   const plan: Record<string, string> = {};
   for (const [k, val] of formData.entries()) if (k.startsWith("plan:") && typeof val === "string") plan[k.slice(5)] = val;
+  await assertNotOwn(String(formData.get("id")), admin.id);
   await approveLeave(String(formData.get("id")), admin.id, plan);
   refresh();
 }
 
 export async function declineLeaveRequest(formData: FormData) {
   const admin = await assertPermission("settings.manage");
+  await assertNotOwn(String(formData.get("id")), admin.id);
   await declineLeave(String(formData.get("id")), admin.id);
   refresh();
 }
 
 export async function undoLeaveRequest(formData: FormData) {
   const admin = await assertPermission("settings.manage");
+  await assertNotOwn(String(formData.get("id")), admin.id);
   await undoLeaveDecision(String(formData.get("id")), admin.id);
   refresh();
 }
@@ -189,7 +203,8 @@ const customSchema = z
     from: day("Pick the date these hours start from"),
     until: z.string().regex(DAY).optional(),
   })
-  .refine((v) => parseHm(v.end) > parseHm(v.start), { message: "The end time must be after the start time.", path: ["end"] })
+  // An end before the start is an overnight shift, e.g. 8 PM to 2 AM.
+  .refine((v) => parseHm(v.end) !== parseHm(v.start), { message: "The start and end times can't be the same.", path: ["end"] })
   .refine((v) => !v.until || v.until >= v.from, { message: "The end date can't be before the start date.", path: ["until"] });
 
 /** Add (no id) or change someone's custom hours. Admins only; no approval needed. */

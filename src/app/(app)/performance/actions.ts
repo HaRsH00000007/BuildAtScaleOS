@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { assertPermission, getCurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { otherAdminExists } from "@/lib/admins";
 import { formObject, fromZod, toActionError, type ActionState } from "@/lib/actions";
 import { tierFor } from "@/lib/performance";
 
@@ -17,6 +18,8 @@ export async function amendSnapshot(snapshotId: string, _: ActionState, formData
   try {
     await assertPermission("people.manage");
     const user = (await getCurrentUser())!;
+    const snap = await db.performanceSnapshot.findUniqueOrThrow({ where: { id: snapshotId }, select: { userId: true } });
+    if (snap.userId === user.id && (await otherAdminExists(user.id, "people.manage"))) return { error: "Another admin amends your own score." };
     const parsed = amendSchema.safeParse(formObject(formData));
     if (!parsed.success) return fromZod(parsed.error);
     const score = Math.round(parsed.data.score * 10) / 10;

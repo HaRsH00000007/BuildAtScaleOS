@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useActionState, useEffect, useRef, useState, type ReactNode } from "react";
-import { useFormStatus } from "react-dom";
+import { keepValuesOnSubmit } from "@/components/forms";
 import { buttonClass, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
 import { computeFinancials, formatINR, parseAmount } from "@/lib/finance";
@@ -45,7 +45,7 @@ export function ProjectWizard({
   /** False while project profitability is switched off (deploy.ts): step 2 asks only for dates and no money shows. */
   finance?: boolean;
 }) {
-  const [state, formAction] = useActionState<ActionState, FormData>(createProject, {});
+  const [state, formAction, creating] = useActionState<ActionState, FormData>(createProject, {});
   const [step, setStep] = useState(0);
   const [clients, setClients] = useState(initialClients);
   const [addingClient, setAddingClient] = useState(false);
@@ -102,7 +102,7 @@ export function ProjectWizard({
   return (
     <>
       <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/50 p-2 sm:p-6">
-        <form action={formAction} noValidate className="flex w-full max-w-6xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+        <form onSubmit={keepValuesOnSubmit(formAction)} noValidate className="flex w-full max-w-6xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
           <div className="flex items-center justify-between px-6 pt-6 pb-2 sm:px-8">
             <h1 className="text-2xl font-bold text-ink">Add New Project</h1>
             <Link href={cancelHref} aria-label="Close" className="text-3xl leading-none text-slate-500 hover:text-ink">
@@ -254,7 +254,7 @@ export function ProjectWizard({
                 Next Step
               </button>
             ) : (
-              <FinalSubmit />
+              <FinalSubmit pending={creating} />
             )}
           </div>
         </form>
@@ -274,8 +274,7 @@ export function ProjectWizard({
   );
 }
 
-function FinalSubmit() {
-  const { pending } = useFormStatus();
+function FinalSubmit({ pending }: { pending: boolean }) {
   return (
     <button type="submit" disabled={pending} className={buttonClass("primary")}>
       {pending ? "Creating…" : "Submit"}
@@ -523,7 +522,7 @@ function DepartmentPicker({ departments, people, managerIds, memberIds, onChange
 
 /** Harmony's inline Add Client dialog: saves the client and selects it in the wizard. */
 function AddClientDialog({ onClose, onSaved }: { onClose: () => void; onSaved: (c: Option) => void }) {
-  const [state, formAction] = useActionState<InlineClientState, FormData>(createClientInline, {});
+  const [state, formAction, saving] = useActionState<InlineClientState, FormData>(createClientInline, {});
   useEffect(() => {
     if (state.client) onSaved(state.client);
   }, [state.client, onSaved]);
@@ -541,7 +540,7 @@ function AddClientDialog({ onClose, onSaved }: { onClose: () => void; onSaved: (
         </span>
       }
     >
-      <form action={formAction} className="space-y-4">
+      <form onSubmit={keepValuesOnSubmit(formAction)} className="space-y-4">
         {state.error && !Object.keys(err).length && (
           <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
             {state.error}
@@ -559,14 +558,13 @@ function AddClientDialog({ onClose, onSaved }: { onClose: () => void; onSaved: (
         <WField label="Phone Number" htmlFor="client-phone" error={err.phone?.[0]}>
           <input id="client-phone" name="phone" placeholder="Start Typing" className="input h-12" />
         </WField>
-        <SaveClient />
+        <SaveClient pending={saving} />
       </form>
     </Dialog>
   );
 }
 
-function SaveClient() {
-  const { pending } = useFormStatus();
+function SaveClient({ pending }: { pending: boolean }) {
   return (
     <button type="submit" disabled={pending} className={cx(buttonClass("primary"), "w-full py-3")}>
       {pending ? "Saving…" : "Save and Continue to Add Project"}

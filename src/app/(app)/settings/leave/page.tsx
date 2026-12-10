@@ -2,6 +2,7 @@ import Link from "next/link";
 import { InlineAction, SubmitButton } from "@/components/forms";
 import { Avatar, cx } from "@/components/ui";
 import { requirePermission } from "@/lib/auth";
+import { otherAdminExists } from "@/lib/admins";
 import { db } from "@/lib/db";
 import { daysLabel, fmtDay, openTaskCounts, rangeLabel, restoreReviewersAfterLeave, shiftDays, suggestedPerson, tasksDueWhileAway, type LeaveDates } from "@/lib/leave";
 import { dateDay } from "@/lib/ops-metrics";
@@ -16,11 +17,13 @@ import { approveLeaveRequest, declineLeaveRequest, undoLeaveRequest } from "../.
 // A person's clock pauses only after approval. Members never see this page or anyone's totals.
 
 const when = (d: Date) => d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
-const hoursText = (s: string | null, e: string | null) => `${formatClock(parseHm(s ?? "10:00"))} to ${formatClock(parseHm(e ?? "18:00"))}`;
+const hoursText = (s: string | null, e: string | null) => `${formatClock(parseHm(s ?? "10:00"))} to ${formatClock(parseHm(e ?? "18:00"))}${parseHm(e ?? "18:00") < parseHm(s ?? "10:00") ? " (next day)" : ""}`;
 const selectClass = "h-10 max-w-full rounded-lg border border-line bg-field px-2 text-[13px] text-ink";
 
 export default async function LeaveRequestsPage({ searchParams }: { searchParams: SearchParams }) {
-  await requirePermission("settings.manage");
+  const me = await requirePermission("settings.manage");
+  // Once there is a second admin, an admin's own request goes to the other one.
+  const ownToOther = await otherAdminExists(me.id, "settings.manage");
   const params = await readParams(searchParams);
   await restoreReviewersAfterLeave();
   const today = dateDay(todayUtc());
@@ -134,6 +137,9 @@ export default async function LeaveRequestsPage({ searchParams }: { searchParams
                 <p className="mt-3 text-[13px] text-muted">No tasks due in this time.</p>
               )}
               <p className="mt-3 text-[13px] text-muted">{r.backupReviewer ? `Reviews go to ${r.backupReviewer.name} while they're away.` : "No backup reviewer picked: reviews keep waiting on them."}</p>
+              {r.userId === me.id && ownToOther ? (
+                <p className="mt-4 text-right text-[13px] text-muted">Your own request: another admin approves it.</p>
+              ) : (
               <div className="mt-4 flex justify-end gap-2">
                 <button formAction={declineLeaveRequest} className="h-10 rounded-[10px] border border-line bg-field px-4 text-sm font-medium text-ink hover:border-ink">
                   Decline
@@ -142,6 +148,7 @@ export default async function LeaveRequestsPage({ searchParams }: { searchParams
                   Approve
                 </button>
               </div>
+              )}
             </form>
           </article>
         );
@@ -161,6 +168,9 @@ export default async function LeaveRequestsPage({ searchParams }: { searchParams
             </div>
           </div>
           {r.note && <p className="mt-3 text-sm text-ink">&ldquo;{r.note}&rdquo;</p>}
+          {r.userId === me.id && ownToOther ? (
+            <p className="mt-4 text-right text-[13px] text-muted">Your own request: another admin approves it.</p>
+          ) : (
           <div className="mt-4 flex justify-end gap-2">
             <InlineAction action={declineLeaveRequest} hidden={{ id: r.id }}>
               Decline
@@ -169,6 +179,7 @@ export default async function LeaveRequestsPage({ searchParams }: { searchParams
               Approve
             </InlineAction>
           </div>
+          )}
         </article>
       ))}
 

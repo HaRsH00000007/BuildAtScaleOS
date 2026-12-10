@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { assertPermission, getCurrentUser } from "@/lib/auth";
-import { REPORT_INCLUDE, reportContent } from "@/lib/client-report-data";
+import { currentWeekStart, REPORT_INCLUDE, reportContent } from "@/lib/client-report-data";
 import { db } from "@/lib/db";
 import { toActionError, type ActionState } from "@/lib/actions";
 
@@ -33,6 +33,8 @@ export async function saveReport(reportId: string, _: ActionState, formData: For
     const user = (await getCurrentUser())!;
     const report = await db.clientReport.findUniqueOrThrow({ where: { id: reportId }, include: REPORT_INCLUDE });
     if (report.status !== "DRAFT") return { error: "This report is already approved. Undo the approval to change it." };
+    // A draft from an earlier week has expired: it can't go out late (live test, Dec 2026).
+    if (report.weekStart.toISOString().slice(0, 10) < currentWeekStart()) return { error: "This draft is from an earlier week and has expired. This week's report is on Reports to approve." };
     const shown = String(formData.get("shownTaskIds") ?? "").split(",").filter(Boolean);
     const hidden = String(formData.get("hiddenTaskIds") ?? "").split(",").filter(Boolean);
     const data = choices(
@@ -46,7 +48,7 @@ export async function saveReport(reportId: string, _: ActionState, formData: For
     if (data.summary === drafted.summary) data.summary = null;
     const intent = String(formData.get("intent") ?? "save");
     if (intent === "sat" || intent === "now") {
-      if (!data.recipientIds.length) return { error: "Pick at least one person to send the report to." };
+      if (!data.recipientIds.length) return { error: report.client.contacts.length ? "Pick at least one person to send the report to." : "This client has no contacts yet. Add them on the client first." };
       const updated = { ...report, ...data };
       const content = await reportContent(updated);
       await db.clientReport.update({

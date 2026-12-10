@@ -37,6 +37,10 @@ export async function runTaskAction(user: CurrentUser, taskId: string, action: T
   const result = applyAction(task.status, action, await taskRights(user, task));
   if ("error" in result) throw new AuthorizationError(result.error);
   if (input.incomplete && action !== "reject") throw new AuthorizationError("Only a sent-back round can be marked incomplete");
+  // Mark as done from Revisions needs the final link, so the final version is on record (live test, Dec 2026).
+  if (action === "done" && task.status === "REJECTED" && !input.link) throw new AuthorizationError("Add the final link before marking it done.");
+  // Work submitted by someone else (an admin or whoever assigned it) is recorded as on behalf of the assignee.
+  const onBehalf = action === "complete" && user.id !== task.assigneeId ? (await db.user.findUnique({ where: { id: task.assigneeId }, select: { name: true } }))?.name : undefined;
   const now = new Date();
   const org = action === "complete" ? await getOrgSettings() : null;
   const { blocker } = input;
@@ -59,6 +63,8 @@ export async function runTaskAction(user: CurrentUser, taskId: string, action: T
       }
     }
     if (org) status = completionStatus({ approvalRequired: org.taskApprovalRequired });
+    // Unblocking a task that was never started puts it back in Backlog rather than starting it.
+    if (action === "unblock" && !task.startDate) status = "PIPELINE";
     await tx.task.update({
       where: { id: task.id },
       data: {
@@ -66,15 +72,17 @@ export async function runTaskAction(user: CurrentUser, taskId: string, action: T
         // "Completed" date is when the assignee finished (shown on Pending Approval cards in the demo).
         completedDate: action === "complete" || (action === "done" && !task.completedDate) ? now : action === "revert" || action === "reject" ? null : task.completedDate,
         startedAt: TIMER_STARTS.includes(action) ? now : TIMER_STOPS.includes(action) ? null : task.startedAt,
-        ...(action === "complete" && input.link ? { previewLink: input.link } : {}),
+        ...((action === "complete" || action === "done") && input.link ? { previewLink: input.link } : {}),
         ...workflowEffects(action, task, status, now, TIME_ZONE),
         ...(status === "ON_HOLD" && blocker ? { blockerTypeId: blocker.blockerTypeId, blockerNote: blocker.blockerNote ?? null, clientAction: blocker.clientAction ?? null } : {}),
       },
     });
     await tx.taskEvent.create({
-      data: { taskId: task.id, userId: user.id, kind: "STATUS", action, fromStatus: task.status, toStatus: status, note: blocker?.blockerNote ?? input.feedback },
+      data: { taskId: task.id, userId: user.id, kind: "STATUS", action, fromStatus: task.status, toStatus: status, note: blocker?.blockerNote ?? input.feedback ?? (onBehalf ? `on behalf of ${onBehalf}` : undefined) },
     });
-    if (action === "complete") await openRound(tx, task, user.id, now, status === "COMPLETED", input);
+    if (action === "complete") await openRound(tx, task, onBehalf ? task.assigneeId : user.id, now, status === "COMPLETED" ? "Approval is switched off in Settings" : null, input);
+    // The final link of Mark as done is kept as an approved round.
+    if (action === "done" && input.link) await openRound(tx, task, task.assigneeId, now, "Marked as done with the final link", input);
     const outcome = input.incomplete ? "INCOMPLETE" : DECISION[action];
     if (outcome) await answerRound(tx, task.id, user.id, now, outcome, input.feedback);
     if (input.incomplete) await uncountSubmission(tx, task.id);
@@ -84,7 +92,7 @@ export async function runTaskAction(user: CurrentUser, taskId: string, action: T
 }
 
 /** Complete starts the next review round. Without approval (Settings) the round is answered at once. */
-async function openRound(tx: Prisma.TransactionClient, task: { id: string; previewLink: string | null }, userId: string, now: Date, autoApproved: boolean, input: ActionInput) {
+async function openRound(tx: Prisma.TransactionClient, task: { id: string; previewLink: string | null }, userId: string, now: Date, autoApproved: string | null, input: ActionInput) {
   const last = await tx.reviewRound.findFirst({ where: { taskId: task.id }, orderBy: { round: "desc" }, select: { round: true } });
   await tx.reviewRound.create({
     data: {
@@ -94,7 +102,7 @@ async function openRound(tx: Prisma.TransactionClient, task: { id: string; previ
       note: input.note,
       submittedById: userId,
       submittedAt: now,
-      ...(autoApproved ? { outcome: "APPROVED" as const, decidedAt: now, feedback: "Approval is switched off in Settings" } : {}),
+      ...(autoApproved ? { outcome: "APPROVED" as const, decidedAt: now, feedback: autoApproved } : {}),
     },
   });
 }
