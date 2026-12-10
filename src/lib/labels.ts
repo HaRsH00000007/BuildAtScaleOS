@@ -9,6 +9,7 @@ export const TASK_STATUS_LABEL = {
   ON_HOLD: "On hold",
   COMPLETED: "Done",
   DECLINED: "Declined",
+  CANCELLED: "Cancelled",
 } as const;
 
 // Harmony's project type and finance wording (V, from the platform's labels).

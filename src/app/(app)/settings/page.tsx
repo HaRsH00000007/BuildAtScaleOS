@@ -160,8 +160,8 @@ async function TeamTab({ currentUserId, showExited }: { currentUserId: string; s
 }
 
 async function ListsTab({ error, editPriorities }: { error?: string; editPriorities: boolean }) {
-  const [departments, assetFormats, blockers, priorityLabel] = await Promise.all([
-    db.department.findMany({ orderBy: { name: "asc" }, include: { taskTypes: { orderBy: { name: "asc" } } } }),
+  const [taskTypes, assetFormats, blockers, priorityLabel] = await Promise.all([
+    db.taskType.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.assetFormat.findMany({ orderBy: { createdAt: "asc" } }),
     listBlockerTypes(),
     getPriorityLabels(),
@@ -195,47 +195,23 @@ async function ListsTab({ error, editPriorities }: { error?: string; editPriorit
           <ul className="flex flex-wrap gap-2">{PRIORITIES.map((p) => chip(priorityLabel[p]))}</ul>
         )}
       </Card>
-      <Card
-        title="Task types"
-        actions={
-          <Link href="/settings?tab=departments" className="text-[13px] text-ink underline underline-offset-2">
-            Manage departments
-          </Link>
-        }
-      >
-        {departments.length === 0 ? (
-          <p className="text-sm text-muted">
-            Task types belong to a department.{" "}
-            <Link href="/settings?tab=departments&dept=new" className="text-ink underline">
-              Add a department
-            </Link>{" "}
-            first.
-          </p>
-        ) : (
-          <div className="space-y-4">
-            {departments.map((d) => (
-              <div key={d.id}>
-                <div className="mb-2 text-[13px] font-medium text-muted">{d.name}</div>
-                <ul className="mb-2 flex flex-wrap gap-2">
-                  {d.taskTypes.map((t) =>
-                    chip(
-                      t.name,
-                      <InlineAction action={deleteTaskType} hidden={{ id: t.id }} variant="ghost" confirm={`Remove the task type ${t.name}?`}>
-                        ×
-                      </InlineAction>,
-                    ),
-                  )}
-                  {d.taskTypes.length === 0 && <li className="text-sm text-muted">No task types yet.</li>}
-                </ul>
-                <form action={addTaskType} className="flex max-w-md gap-2">
-                  <input type="hidden" name="departmentId" value={d.id} />
-                  <input name="name" placeholder={`New ${d.name} task type`} className={inputClass} required aria-label={`New task type for ${d.name}`} />
-                  <button className={addClass}>Add</button>
-                </form>
-              </div>
-            ))}
-          </div>
-        )}
+      {/* One flat list (live test, Dec 2026): task types are no longer grouped by department. */}
+      <Card title="Task types">
+        <ul className="mb-3 flex flex-wrap gap-2">
+          {taskTypes.map((t) =>
+            chip(
+              t.name,
+              <InlineAction action={deleteTaskType} hidden={{ id: t.id }} variant="ghost" confirm={`Remove the task type ${t.name}?`}>
+                ×
+              </InlineAction>,
+            ),
+          )}
+          {taskTypes.length === 0 && <li className="text-sm text-muted">No task types yet.</li>}
+        </ul>
+        <form action={addTaskType} className="flex max-w-md gap-2">
+          <input name="name" placeholder="New task type" className={inputClass} required aria-label="New task type" />
+          <button className={addClass}>Add</button>
+        </form>
       </Card>
       <Card title="Asset formats">
         <ul className="mb-3 flex flex-wrap gap-2">
@@ -325,7 +301,7 @@ async function DepartmentsTab({ deptParam }: { deptParam?: string }) {
                   <td className="px-5 py-3">
                     <div className="font-medium text-ink">{d.name}</div>
                     <div className="text-xs text-muted">
-                      {d.members.length} {d.members.length === 1 ? "person" : "people"} · {d._count.taskTypes} task {d._count.taskTypes === 1 ? "type" : "types"}
+                      {d.members.length} {d.members.length === 1 ? "person" : "people"}
                     </div>
                   </td>
                   <td className="px-3 py-3">
@@ -361,7 +337,7 @@ async function DepartmentsTab({ deptParam }: { deptParam?: string }) {
                       <Link href={`/settings?tab=departments&dept=${d.id}`} scroll={false} className="text-[13px] text-ink underline underline-offset-2">
                         Edit
                       </Link>
-                      <InlineAction action={deleteDepartmentFromSettings} hidden={{ id: d.id }} variant="ghost" confirm={`Delete ${d.name}? Its people stay, without a department, and its task types are removed.`}>
+                      <InlineAction action={deleteDepartmentFromSettings} hidden={{ id: d.id }} variant="ghost" confirm={`Delete ${d.name}? Its people stay, without a department.`}>
                         Delete
                       </InlineAction>
                     </div>
@@ -535,7 +511,7 @@ async function OrgTab() {
   const org = await getOrgSettings();
   return (
     <Card title="Organisation and tasks">
-      <OrgSettingsForm action={saveOrgSettings} org={{ name: org.name, taskApprovalRequired: org.taskApprovalRequired }} />
+      <OrgSettingsForm action={saveOrgSettings} org={{ name: org.name }} />
     </Card>
   );
 }

@@ -2,7 +2,7 @@ import { can, requirePermission } from "@/lib/auth";
 import { cx, LinkButton } from "@/components/ui";
 import { db } from "@/lib/db";
 import { monthLabel } from "@/lib/format";
-import { lockDayLabel, SCORE_TARGET, TIER_NAME } from "@/lib/performance";
+import { lockDayLabel, SCORE_TARGET, tierLabel, tierShort } from "@/lib/performance";
 import { activeByPerson, liveMonth, loadScoreTasks, lockFinishedMonths, monthBoard, pickableMonths, scoreHistory } from "@/lib/performance-data";
 import { readParams, type SearchParams } from "@/lib/url";
 import { FilterForm } from "../ops/pipeline/pipeline-forms";
@@ -45,6 +45,16 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
   const board = await monthBoard(people, allTasks, month, now);
   const rank = board.findIndex((b) => b.userId === personId);
   const recent = history.slice(-6);
+  // Extension requests (deadline agreement): later dates this person asked for in the month. Shown, not scored.
+  const [y, m] = month.split("-").map(Number);
+  const extensions = await db.taskEvent.count({
+    where: {
+      kind: "DEADLINE",
+      action: { in: ["propose", "more_time"] },
+      userId: personId,
+      createdAt: { gte: new Date(`${month}-01T00:00:00+05:30`), lt: new Date(`${m === 12 ? y + 1 : y}-${String((m % 12) + 1).padStart(2, "0")}-01T00:00:00+05:30`) },
+    },
+  });
 
   return (
     <div className="mx-auto max-w-[1100px]">
@@ -95,7 +105,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
             <span className="font-display mt-3 text-[88px] leading-none">{row.score.toFixed(1)}</span>
             <span className="mt-3 flex flex-wrap items-center gap-2 text-[13px]">
               <span className="rounded-full bg-on-dark px-2.5 py-0.5 font-medium text-ink">
-                {row.tier} · {TIER_NAME[row.tier]}
+                {tierLabel(row.tier)}
               </span>
               {rank >= 0 && (
                 <span className="text-on-dark-muted">
@@ -130,13 +140,19 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                 </div>
               ))}
             </div>
+            <div className="mt-4 flex flex-wrap items-baseline gap-x-2.5 gap-y-1 border-t border-line-soft pt-3">
+              <span className="flex-1 text-sm font-medium text-ink">Asked for more time</span>
+              <span className="text-xs text-muted">
+                {extensions === 0 ? "No requests" : extensions === 1 ? "1 request" : `${extensions} requests`} this month · shown, not scored
+              </span>
+            </div>
             {row.state === "locked" && row.amendReason && <p className="mt-4 text-xs text-warn">The total was amended after locking, so it may differ from the sum of the parts.</p>}
             <details className="mt-5 border-t border-line-soft pt-4">
               <summary className="cursor-pointer text-[13px] font-medium text-ink">How the score is calculated</summary>
               <p className="mt-2 text-[13px] leading-relaxed text-muted">
                 32 × completion rate + 33 × on-time rate + 15 × first-pass rate + speed (1 to 8 pts: 10 minus average working hours ÷ 15) + workload (7 pts up to 5 active tasks, minus 1.2 per extra) + review
                 responsiveness (5 pts × share of reviews answered within 8 working hours). Tiers: 85+ Tier 1, 70+ Tier 2, 50+ Tier 3. A month counts the tasks due in it; on time means handed in by the due date and
-                time, so a due date that passes while your work is under review never counts against you. Times count only working hours (10 AM to 6 PM, Monday to Saturday, minus holidays and approved
+                time, so a due date that passes while your work is under review never counts against you. On time means by the agreed deadline: the creator&rsquo;s date, or a new date they accepted. A version the reviewer marks incomplete doesn&rsquo;t count as delivered; the first complete one does. Times count only working hours (10 AM to 6 PM, Monday to Saturday, minus holidays and approved
                 leave).
               </p>
             </details>
@@ -198,7 +214,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                 <tr key={s.month} className={cx("border-t border-line-soft align-top", s.month === month && "bg-selected")}>
                   <td className="px-3 py-3 pl-6 text-ink">{longMonth(s.month)}</td>
                   <td className="px-3 py-3 text-ink tabular-nums">{s.score.toFixed(1)}</td>
-                  <td className="px-3 py-3 text-muted">{s.tier}</td>
+                  <td className="px-3 py-3 text-muted">{tierShort(s.tier)}</td>
                   <td className="px-3 py-3 text-muted tabular-nums">
                     {s.done}/{s.counted}
                   </td>

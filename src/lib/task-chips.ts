@@ -1,6 +1,6 @@
 // The Tasks screen's filter chips and Just me / Everyone scope (buildatscale-os-ui.zip, Tasks.html). Pure, so the
 // chip counts and the list always agree: the page loads the month's tasks once and filters them here.
-import { dateDay, dayIn, isInReview, isOverdue } from "./ops-metrics";
+import { dateDay, isVoid, dayIn, isInReview, isOverdue } from "./ops-metrics";
 import type { TaskStatus } from "./tasks";
 
 export const CHIPS = [
@@ -26,7 +26,7 @@ export function addDays(day: string, n: number): string {
 /** Does the task belong under the chip? Overdue uses the deadline date and time, the same rule as everywhere. */
 export function chipMatches(chip: Chip, t: ChipTask, userId: string, now: Date, timeZone: string): boolean {
   const today = dayIn(now, timeZone);
-  const notDone = t.status !== "COMPLETED" && t.status !== "DECLINED";
+  const notDone = t.status !== "COMPLETED" && !isVoid(t.status);
   const due = t.deadline ? dateDay(t.deadline) : null;
   switch (chip) {
     case "open":

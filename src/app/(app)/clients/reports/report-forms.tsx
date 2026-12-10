@@ -1,17 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { useFormStatus } from "react-dom";
-import { ActionForm } from "@/components/forms";
+import { ActionForm, useFormPending } from "@/components/forms";
 import { buttonClass, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
 
 type Item = { id: string; label: string; checked: boolean };
 
-function IntentButton({ intent, children, variant }: { intent: string; children: string; variant: "primary" | "secondary" }) {
-  const { pending } = useFormStatus();
+function IntentButton({ intent, children, variant, disabled }: { intent: string; children: string; variant: "primary" | "secondary"; disabled?: boolean }) {
+  const pending = useFormPending();
   return (
-    <button type="submit" name="intent" value={intent} disabled={pending} className={cx(buttonClass(variant), "w-full justify-center")}>
+    <button type="submit" name="intent" value={intent} disabled={pending || disabled} className={cx(buttonClass(variant), "w-full justify-center")}>
       {children}
     </button>
   );
@@ -27,6 +26,7 @@ export function ReportApprovalForm({
   hiddenTaskIds,
   view,
   sendLabel,
+  blocked,
 }: {
   action: (s: ActionState, f: FormData) => Promise<ActionState>;
   summary: string;
@@ -36,6 +36,8 @@ export function ReportApprovalForm({
   hiddenTaskIds: string[];
   view: string;
   sendLabel: string;
+  /** Why Approve is off (no contacts, or an expired draft); null when it can be approved. */
+  blocked: string | null;
 }) {
   return (
     <ActionForm action={action} className="space-y-5">
@@ -79,8 +81,9 @@ export function ReportApprovalForm({
             )}
           </fieldset>
           <div className="space-y-2 border-t border-line pt-4">
-            <IntentButton intent="sat" variant="primary">{`Approve · send ${sendLabel}`}</IntentButton>
-            <IntentButton intent="now" variant="secondary">
+            {blocked && <p className="text-[13px] font-medium text-warn">{blocked}</p>}
+            <IntentButton intent="sat" variant="primary" disabled={!!blocked}>{`Approve · send ${sendLabel}`}</IntentButton>
+            <IntentButton intent="now" variant="secondary" disabled={!!blocked}>
               Approve and send now
             </IntentButton>
             <button type="submit" name="intent" value="save" className="w-full text-center text-[13px] text-muted underline-offset-4 hover:text-ink hover:underline">

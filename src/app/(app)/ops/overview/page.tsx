@@ -5,7 +5,7 @@ import { Avatar, Badge, Card, cx, EmptyState, PageHeader, Segmented } from "@/co
 import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formatDate, monthLabel } from "@/lib/format";
-import { PIPELINE_STATUS_LABEL, pipelineSummary, slaStatus } from "@/lib/ops-metrics";
+import { isVoid, PIPELINE_STATUS_LABEL, pipelineSummary, slaStatus } from "@/lib/ops-metrics";
 import {
   countsByProject,
   daysUntil,
@@ -78,14 +78,14 @@ export default async function OpsOverviewPage({ searchParams }: { searchParams: 
       where: all ? {} : projectMonthWhere(f.month),
       include: { client: { select: { id: true, name: true } }, members: { where: { role: "MANAGER" }, select: { user: { select: { id: true, name: true } } } } },
     }),
-    db.client.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db.client.findMany({ where: { archivedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.user.findMany({ where: { projectMembers: { some: { role: "MANAGER" } } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);
 
   // KPIs: the same summary the Task Pipeline's chips use.
   const summary = pipelineSummary(tasks, now, TIME_ZONE);
   const activeProjects = projects.filter((p) => p.status === "ACTIVE").length;
-  const openTasks = tasks.filter((t) => t.status !== "COMPLETED" && t.status !== "DECLINED").length;
+  const openTasks = tasks.filter((t) => t.status !== "COMPLETED" && !isVoid(t.status)).length;
 
   // Project Health & Milestone Tracker: Portfolio completion plus the workspace's health rule, over the month's tasks.
   const countsFor = countsByProject(tasks);
@@ -187,7 +187,7 @@ export default async function OpsOverviewPage({ searchParams }: { searchParams: 
           <SlaBreakdown onTime={summary.onTime} late={summary.late} overdue={summary.overdueOpen} />
         </Card>
 
-        <Card title="Project health" actions={<span className="text-xs text-slate-500">{rows.length} projects</span>}>
+        <Card title="Project health" actions={<span className="text-xs text-slate-500">{rows.length} {rows.length === 1 ? "project" : "projects"}</span>}>
           {rows.length === 0 ? (
             <p className="py-6 text-center text-sm text-slate-500">No projects in this period.</p>
           ) : (

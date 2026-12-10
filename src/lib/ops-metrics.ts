@@ -14,8 +14,16 @@ export const PIPELINE_STATUS_LABEL: Record<TaskStatus, string> = {
   ON_HOLD: "On hold",
   COMPLETED: "Done",
   DECLINED: "Declined",
+  CANCELLED: "Cancelled",
 };
 export const PIPELINE_STATUSES = Object.keys(PIPELINE_STATUS_LABEL) as TaskStatus[];
+
+/** Declined or cancelled: counted nowhere (not open, not done, not late). */
+export const isVoid = (s: TaskStatus | null | undefined) => s === "DECLINED" || s === "CANCELLED";
+export const VOID_STATUSES: TaskStatus[] = ["DECLINED", "CANCELLED"];
+
+/** A project still running after its due date (live test, Dec 2026: November projects still showed as Active). */
+export const isPastDue = (p: { status: string; endDate: Date | null }, today: string) => (p.status === "ACTIVE" || p.status === "ON_HOLD") && !!p.endDate && dateDay(p.endDate) < today;
 
 /** Waiting on a reviewer or the client. */
 export const isInReview = (s: TaskStatus | null | undefined) => s === "PENDING_APPROVAL" || s === "CLIENT_REVIEW";
@@ -50,8 +58,7 @@ export const dateDay = (d: Date) => d.toISOString().slice(0, 10);
 /** An instant shown as its calendar day in the org's time zone, dd-mm-yyyy (dates like deadlines use formatDate). */
 export function formatDayIn(d: Date | null | undefined, timeZone: string): string {
   if (!d) return "—";
-  const [y, m, day] = dayIn(d, timeZone).split("-");
-  return `${day}-${m}-${y}`;
+  return new Date(`${dayIn(d, timeZone)}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 /** Half-hour slots "00:00"…"23:30" for the sheet's time columns (deadline time, 1st submission time). */
 export const TIME_SLOTS = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
@@ -233,7 +240,7 @@ export function totalReviewWaitHours(events: { createdAt: Date; fromStatus: Task
  * if after it, Overdue if the deadline passed with no submission yet. Open = not yet due.
  */
 export function sheetSla(t: SheetTask, now: Date, timeZone: string): Sla {
-  if (t.status === "DECLINED") return "NOT_COUNTED";
+  if (isVoid(t.status)) return "NOT_COUNTED";
   const due = sheetInstant(t.deadline, t.deadlineTime, timeZone);
   if (!due) return "NO_DUE_DATE";
   const sub = firstSubmissionAt(t, timeZone);
@@ -264,7 +271,7 @@ export function pipelineSummary(tasks: SheetTask[], now: Date, timeZone: string)
 
 /** Completed tasks / all tasks except declined ones (A, sheet's Completion Rate). */
 export function completionPct(tasks: Pick<MetricTask, "status">[]): number | null {
-  const counted = tasks.filter((t) => t.status !== "DECLINED");
+  const counted = tasks.filter((t) => !isVoid(t.status));
   return counted.length ? (counted.filter((t) => t.status === "COMPLETED").length / counted.length) * 100 : null;
 }
 
@@ -318,12 +325,13 @@ export type DueTone = "red" | "amber" | "ink" | "grey" | "green";
 export type DueText = { label: string; tone: DueTone };
 
 /**
- * The handoff's due column: Overdue (2d), Due today, Critical (1d) for the next two days, Approaching (5d) within five,
+ * The handoff's due column: Overdue (2d), Due today, Due in 1d for the next two days, Approaching (5d) within five,
  * On track (9d) after that; Blocked · reason while on hold; Done on time / Done 1d late once approved.
  * Done, overdue and on-time all use the deadline date and time (dueAt, isOverdue, sheetSla).
  */
 export function dueText(t: SheetTask & { blockerName?: string | null }, now: Date, timeZone: string): DueText {
   if (t.status === "DECLINED") return { label: "Declined", tone: "grey" };
+  if (t.status === "CANCELLED") return { label: "Cancelled", tone: "grey" };
   if (t.status === "ON_HOLD") return { label: t.blockerName ? `Blocked · ${t.blockerName.toLowerCase()}` : "Blocked", tone: "red" };
   if (t.status === "COMPLETED") {
     // The same rule as on-time everywhere (sheetSla): 1st submission against the deadline date and time.
@@ -337,7 +345,8 @@ export function dueText(t: SheetTask & { blockerName?: string | null }, now: Dat
   if (left < 0) return { label: `Overdue (${-left}d)`, tone: "red" };
   if (isOverdue(t, now, timeZone)) return { label: "Overdue (today)", tone: "red" };
   if (left === 0) return { label: "Due today", tone: "amber" };
-  if (left <= 2) return { label: `Critical (${left}d)`, tone: "amber" };
+  // "Due in 2d", not "Critical": that clashed with the Critical priority (live test, Dec 2026).
+  if (left <= 2) return { label: `Due in ${left}d`, tone: "amber" };
   if (left <= 5) return { label: `Approaching (${left}d)`, tone: "ink" };
   return { label: `On track (${left}d)`, tone: "grey" };
 }
@@ -365,7 +374,7 @@ export function stageDurations(
     stage = e.toStatus!;
     since = e.createdAt;
   }
-  if (t.status !== "COMPLETED" && t.status !== "DECLINED") totals.set(stage, (totals.get(stage) ?? 0) + span(stage, since, now));
+  if (t.status !== "COMPLETED" && !isVoid(t.status)) totals.set(stage, (totals.get(stage) ?? 0) + span(stage, since, now));
   return PIPELINE_STATUSES.filter((s) => totals.has(s)).map((s) => ({ status: s, hours: totals.get(s)! }));
 }
 

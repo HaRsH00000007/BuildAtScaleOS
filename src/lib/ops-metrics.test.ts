@@ -199,8 +199,8 @@ describe("UI handoff: due text and time in each stage", () => {
   it("words the due day like the handoff", () => {
     expect(dueText(open("2026-11-12"), nowNov, tz)).toEqual({ label: "Overdue (2d)", tone: "red" });
     expect(dueText(open("2026-11-14"), nowNov, tz)).toEqual({ label: "Due today", tone: "amber" });
-    expect(dueText(open("2026-11-15"), nowNov, tz)).toEqual({ label: "Critical (1d)", tone: "amber" });
-    expect(dueText(open("2026-11-16"), nowNov, tz).label).toBe("Critical (2d)");
+    expect(dueText(open("2026-11-15"), nowNov, tz)).toEqual({ label: "Due in 1d", tone: "amber" });
+    expect(dueText(open("2026-11-16"), nowNov, tz).label).toBe("Due in 2d");
     expect(dueText(open("2026-11-19"), nowNov, tz)).toEqual({ label: "Approaching (5d)", tone: "ink" });
     expect(dueText(open("2026-11-23"), nowNov, tz)).toEqual({ label: "On track (9d)", tone: "grey" });
     expect(dueText(open(null), nowNov, tz).label).toBe("No due date");

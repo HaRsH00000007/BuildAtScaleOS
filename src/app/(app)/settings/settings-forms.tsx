@@ -1,12 +1,12 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { ActionForm, Field, SubmitButton } from "@/components/forms";
+import { ActionForm, Field, SubmitButton, keepValuesOnSubmit } from "@/components/forms";
 import { PeoplePicker } from "@/components/people-picker";
 import { buttonClass, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
 
-type Org = { name: string; taskApprovalRequired: boolean };
+type Org = { name: string };
 
 export function OrgSettingsForm({ action, org }: { action: (s: ActionState, f: FormData) => Promise<ActionState>; org: Org }) {
   return (
@@ -18,9 +18,6 @@ export function OrgSettingsForm({ action, org }: { action: (s: ActionState, f: F
             <Field label="Organisation name (shown in the sidebar)" name="name" error={err.name} required>
               <input id="name" name="name" defaultValue={org.name} className="input" required />
             </Field>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="taskApprovalRequired" defaultChecked={org.taskApprovalRequired} /> Completed tasks need a reviewer&apos;s approval
-            </label>
             <p className="text-xs text-muted">Every submission goes to its reviewer&apos;s Waiting on me. Nothing is approved automatically.</p>
             <SubmitButton>Save settings</SubmitButton>
           </>
@@ -88,7 +85,7 @@ export function ProfileForm({ action, profile }: { action: (s: ActionState, f: F
   }, {});
   const [summary, setSummary] = useState(profile.morningSummary);
   return (
-    <form action={formAction} className="max-w-xl space-y-5">
+    <form onSubmit={keepValuesOnSubmit(formAction)} className="max-w-xl space-y-5">
       <Field label="WhatsApp number" name="phone" error={state.fieldErrors?.phone}>
         <input id="phone" name="phone" defaultValue={profile.phone ?? ""} placeholder="+91 98xxx xxxxx" className="input" />
       </Field>
@@ -117,7 +114,7 @@ export function ProfileForm({ action, profile }: { action: (s: ActionState, f: F
         <input type="checkbox" name="calendarSync" defaultChecked={profile.calendarSync} className="mt-0.5 size-4 accent-ink" />
         Sync my due dates to Google Calendar
       </label>
-      <p className="text-xs text-muted">Your choices are saved now. Messages and calendar entries start once WhatsApp and Google Calendar are connected.</p>
+      <p className="text-xs text-muted">Messages and calendar entries start once WhatsApp and Google Calendar are connected.</p>
       {state.error && <p className="text-sm text-bad">{state.error}</p>}
       <div className="flex items-center gap-3">
         <button type="submit" disabled={pending} className={buttonClass("primary")}>

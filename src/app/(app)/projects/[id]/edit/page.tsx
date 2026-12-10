@@ -18,7 +18,8 @@ export default async function EditProjectPage({ params }: { params: Promise<{ id
   if (!project) notFound();
   if (!(await canManageProject(user, id))) redirect("/forbidden");
   const [clients, people] = await Promise.all([
-    db.client.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    // Archived clients are hidden, except the ones this project already has.
+    db.client.findMany({ where: { OR: [{ archivedAt: null }, { projects: { some: { id } } }, { sharedProjects: { some: { projectId: id } } }] }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.user.findMany({ where: { status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);
   // The lead is the first manager, as on the project page; the other managers stay managers.

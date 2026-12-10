@@ -14,7 +14,7 @@ import { addWorkingDays, emptyCalendar, formatClock, hoursOn, leaveDays, parseHm
 type Task = { id: string; code: string; title: string; due: string };
 type Person = { id: string; name: string; open: number };
 
-const fmt = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const fmt = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const seg = (on: boolean) => cx("h-9 flex-1 rounded-full px-3 text-[13px] font-medium whitespace-nowrap", on ? "bg-ink text-on-dark" : "text-muted hover:text-ink");
 const inputClass = "h-11 w-full rounded-[10px] border border-line bg-field px-3 text-sm text-ink outline-none focus:border-ink";
 const labelClass = "flex flex-col gap-1.5 text-[13px] text-muted";
@@ -77,8 +77,10 @@ export function LeaveForm({
   const due = bad ? [] : tasks.filter((t) => t.due >= from && t.due <= back);
   const others = people.filter((p) => p.id !== me);
   const suggested = others.length ? others.reduce((a, b) => (b.open < a.open ? b : a)).id : null;
-  const hbad = !hs || !he || parseHm(he) <= parseHm(hs) || !hf || (!!hu && hu < hf);
-  const hlen = hbad ? 0 : (parseHm(he) - parseHm(hs)) / 60;
+  // An end before the start is an overnight shift (8 PM to 2 AM).
+  const hbad = !hs || !he || parseHm(he) === parseHm(hs) || !hf || (!!hu && hu < hf);
+  const overnight = !hbad && parseHm(he) < parseHm(hs);
+  const hlen = hbad ? 0 : (parseHm(he) - parseHm(hs) + (overnight ? 24 * 60 : 0)) / 60;
   const when = bad ? "" : single ? fmt(from) + (isHalf ? `, ${formatClock(offS)} to ${formatClock(offE)}` : "") : `${fmt(from)} to ${fmt(to)}`;
 
   return (
@@ -120,11 +122,12 @@ export function LeaveForm({
                 <p className="-mt-2 text-xs text-muted">Leave Until empty if this is ongoing. With an end date, you go back to your usual hours the day after.</p>
                 {hbad ? (
                   <p role="alert" className="text-[13px] text-bad">
-                    The end time must be after the start time, pick a start date, and the end date can&apos;t be before it.
+                    The start and end times can&apos;t be the same, pick a start date, and the end date can&apos;t be before it.
                   </p>
                 ) : (
                   <p className="rounded-[10px] bg-sunken px-3 py-2.5 text-[13px] text-ink">
                     <b className="font-semibold">{hlen} h a day</b> · {formatClock(parseHm(hs))} to {formatClock(parseHm(he))}
+                    {overnight ? " (next day)" : ""}
                     {hu ? `, ${fmt(hf)} to ${fmt(hu)} only` : ` from ${fmt(hf)}, ongoing`}. Standard hours are {formatClock(standard.start)} to {formatClock(standard.end)}.
                   </p>
                 )}

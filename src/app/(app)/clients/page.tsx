@@ -3,12 +3,12 @@ import { InlineAction } from "@/components/forms";
 import { Avatar, Badge, Card, cx, EmptyState, LinkButton, Modal, PageHeader, ProgressBar, TabLinks, Tile } from "@/components/ui";
 import { can, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { completionPct, isOpen, isOverdue, sheetSla, dayIn, dateDay } from "@/lib/ops-metrics";
+import { completionPct, isPastDue, isVoid, isOpen, isOverdue, sheetSla, dayIn, dateDay } from "@/lib/ops-metrics";
 import { TIME_ZONE } from "@/lib/org";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
 import { draftedLabel, REPORT_STATUS_LABEL, SEND_LABEL, weekLabel } from "@/lib/client-report";
 import { weekReports } from "@/lib/client-report-data";
-import { createQuickProject, deleteClient, saveClient } from "./actions";
+import { createQuickProject, deleteClient, saveClient, setClientArchived } from "./actions";
 import { ClientProjectForm } from "./client-form";
 
 // Clients & Projects (UI handoff: Clients.html). Tabs for Clients and Projects; a searchable client list with the
@@ -22,7 +22,7 @@ const PROJECT_STATUS: Record<string, { label: string; tone: "green" | "amber" | 
   CANCELLED: { label: "Cancelled", tone: "slate" },
   ARCHIVED: { label: "Archived", tone: "slate" },
 };
-const shortDay = (d: Date | null) => (d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "—");
+const shortDay = (d: Date | null) => (d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "—");
 const badge = (name: string, code: string | null) => code ?? name.replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase();
 
 export default async function ClientsProjectsPage({ searchParams }: { searchParams: SearchParams }) {
@@ -40,6 +40,8 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
 
   const [clients, projects, people] = await Promise.all([
     db.client.findMany({
+      // Archived clients are listed only on request (live test, Dec 2026: test clients couldn't be put away).
+      where: { archivedAt: showArchived && tab === "clients" ? { not: null } : null },
       orderBy: { name: "asc" },
       include: { accountLead: { select: { name: true } }, contacts: { orderBy: { createdAt: "asc" } }, _count: { select: { projects: true } } },
     }),
@@ -90,7 +92,7 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
       if (sla === "LATE") late++;
     }
     return {
-      open: tasks.filter((t) => t.status !== "COMPLETED" && t.status !== "DECLINED").length,
+      open: tasks.filter((t) => t.status !== "COMPLETED" && !isVoid(t.status)).length,
       overdue: tasks.filter((t) => isOverdue(t, now, TIME_ZONE)).length,
       waiting: projectsOf(clientId).reduce((s, p) => s + p.waiting, 0),
       onTimeRate: onTime + late ? Math.round((onTime / (onTime + late)) * 100) : null,
@@ -174,7 +176,7 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
           )}
         </section>
       ) : tab === "clients" ? (
-        clients.length === 0 ? (
+        clients.length === 0 && !showArchived ? (
           <EmptyState title="No clients yet">
             <div className="mt-3">
               <LinkButton href={href({ new: "client" })}>New client</LinkButton>
@@ -197,7 +199,7 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium text-ink">{c.name}</span>
                           <span className="block text-xs text-muted">
-                            {projectsOf(c.id).length} projects · {stats.open} open tasks
+                            {projectsOf(c.id).length} {projectsOf(c.id).length === 1 ? "project" : "projects"} · {stats.open} open {stats.open === 1 ? "task" : "tasks"}
                           </span>
                         </span>
                         {stats.waiting > 0 && <span className="shrink-0 text-[11px] font-semibold text-warn">Needs client</span>}
@@ -207,6 +209,9 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
                 })}
                 {listed.length === 0 && <li className="px-4 py-6 text-center text-sm text-muted">No client matches.</li>}
               </ul>
+              <Link href={withParams("/clients", {}, { archived: showArchived ? undefined : "1" })} className="block border-t border-line-soft px-4 py-3 text-[13px] text-muted underline-offset-2 hover:text-ink hover:underline">
+                {showArchived ? "Back to current clients" : "Show archived clients"}
+              </Link>
             </section>
 
             {selected && (
@@ -284,7 +289,10 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
                               {shared.length > 0 && <span className="shrink-0 rounded-full bg-sunken px-2 py-0.5 text-[11px] text-muted">shared with {shared.map((c) => c.name).join(", ")}</span>}
                             </span>
                             <span className="truncate text-muted">{p.lead}</span>
-                            <span className="text-muted">{shortDay(p.endDate)}</span>
+                            <span className={isPastDue(p, today) ? "font-medium text-bad" : "text-muted"}>
+                              {shortDay(p.endDate)}
+                              {isPastDue(p, today) && " · past due"}
+                            </span>
                             <span className="flex items-center gap-2">
                               <ProgressBar pct={p.pct} />
                               <span className="w-9 shrink-0 text-right text-muted">{p.pct == null ? "—" : `${Math.round(p.pct)}%`}</span>
@@ -360,9 +368,9 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
                           {p.lead}
                         </span>
                       </td>
-                      <td className="px-3 py-3 text-muted">{shortDay(p.endDate)}</td>
+                      <td className={cx("px-3 py-3", isPastDue(p, today) ? "font-medium text-bad" : "text-muted")}>{shortDay(p.endDate)}</td>
                       <td className="px-3 py-3">
-                        <Badge tone={PROJECT_STATUS[p.status]!.tone}>{PROJECT_STATUS[p.status]!.label}</Badge>
+                        {isPastDue(p, today) ? <Badge tone="red">Past due</Badge> : <Badge tone={PROJECT_STATUS[p.status]!.tone}>{PROJECT_STATUS[p.status]!.label}</Badge>}
                       </td>
                       <td className="px-5 py-3">
                         <span className="flex min-w-[150px] items-center gap-2">
@@ -414,7 +422,13 @@ export default async function ClientsProjectsPage({ searchParams }: { searchPara
             closeHref={closeHref}
           />
           {/* Outside the client form: forms cannot nest. */}
-          <div className="mt-8 flex items-center justify-between gap-3 border-t border-line-soft pt-4">
+          <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-line-soft pt-4">
+            <span className="text-xs text-muted">{editing.archivedAt ? "Archived: hidden from lists, pickers and weekly reports." : "Archive hides the client from lists, pickers and weekly reports. Nothing is deleted."}</span>
+            <InlineAction action={setClientArchived} hidden={{ id: editing.id, archive: editing.archivedAt ? "0" : "1" }}>
+              {editing.archivedAt ? "Bring back" : "Archive client"}
+            </InlineAction>
+          </div>
+          <div className="mt-3 flex items-center justify-between gap-3">
             {editing._count.projects === 0 ? (
               <>
                 <span className="text-xs text-muted">Deleting a client cannot be undone.</span>

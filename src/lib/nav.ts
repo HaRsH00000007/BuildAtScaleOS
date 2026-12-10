@@ -5,15 +5,11 @@ export type NavItem = { label: string; href: string; perm?: string; section?: st
 
 export const NAV: NavItem[] = [
   { label: "Home", href: "/home", perm: "ops.view", icon: "home" },
-  { label: "Overview", href: "/ops/overview", perm: "ops.manage", section: "Ops Tracker", icon: "dot" },
+  { label: "Overview", href: "/ops/overview", perm: "ops.manage", section: "Work", icon: "dot" },
   { label: "Portfolio", href: "/ops/portfolio", perm: "ops.manage", icon: "chart" },
   { label: "Projects", href: "/projects", icon: "folder" },
   { label: "Tasks", href: "/ops/pipeline", perm: "ops.view", icon: "tasks", badge: "tasks" },
-  { label: "My Tasks", href: "/my-tasks", icon: "dot" },
-  { label: "Daily Desk", href: "/ops/daily-desk", perm: "ops.view", icon: "dot" },
-  { label: "Delivery Canvas", href: "/ops/delivery-canvas", perm: "ops.view", icon: "dot" },
   { label: "My performance", href: "/performance", perm: "ops.view", icon: "chart" },
-  { label: "Client RPA", href: "/ops/client-rpa", perm: "ops.rpa", icon: "dot" },
   // Settings is open to everyone: Profile and notifications; admins also get the team, lists and roles.
   { label: "Settings", href: "/settings", icon: "settings" },
   { label: "People", href: "/people", perm: "people.manage", section: "Admin", icon: "dot" },

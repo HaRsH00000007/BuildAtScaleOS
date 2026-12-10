@@ -1,6 +1,7 @@
 // Ops Tracker › Portfolio rules (plan v2 + the client's "Project Portfolio" sheet). Our own module, so every rule here
 // is an assumption (A). Pure: the page passes counted tasks in.
 import type { TaskStatus } from "./tasks";
+import { isVoid } from "./ops-metrics";
 
 export type ProjectStatus = "ACTIVE" | "ON_HOLD" | "COMPLETED" | "CANCELLED" | "ARCHIVED";
 
@@ -15,7 +16,7 @@ export type Progress = { total: number; completed: number; rate: number };
  * pipeline's completion rate. A project with no tasks is 0%, as the sheet shows it.
  */
 export function projectProgress(counts: { status: TaskStatus; count: number }[]): Progress {
-  const counted = counts.filter((c) => c.status !== "DECLINED");
+  const counted = counts.filter((c) => !isVoid(c.status));
   const total = counted.reduce((s, c) => s + c.count, 0);
   const completed = counted.filter((c) => c.status === "COMPLETED").reduce((s, c) => s + c.count, 0);
   return { total, completed, rate: total ? (completed / total) * 100 : 0 };

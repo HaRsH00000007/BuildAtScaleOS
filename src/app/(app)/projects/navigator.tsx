@@ -50,7 +50,7 @@ export async function ProjectNavigator({ user, params, selectedId, selectedName 
     navigatorProjects(user, params),
     db.project.count({ where: projectWhere(user, "my") }),
     db.project.count({ where: projectWhere(user, "all") }),
-    db.client.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, _count: { select: { projects: { where: projectWhere(user, n.scope) } } } } }),
+    db.client.findMany({ where: { archivedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true, _count: { select: { projects: { where: projectWhere(user, n.scope) } } } } }),
   ]);
   const ids = projects.map((p) => p.id);
   const [taskCounts, hours] = await Promise.all([

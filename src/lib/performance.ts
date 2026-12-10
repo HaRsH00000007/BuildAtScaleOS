@@ -7,7 +7,7 @@
 // Tiers: 85+ Tier 1, 70+ Tier 2, 50+ Tier 3. A month's tasks are the ones due in it (taskMonth), like the pipeline.
 // On time is judged on the 1st submission, so a due date that passes while the work is under review never counts
 // against the assignee.
-import { sheetSla, taskMonth, turnaroundHours, type SheetTask } from "./ops-metrics";
+import { isVoid, sheetSla, taskMonth, turnaroundHours, type SheetTask } from "./ops-metrics";
 import type { TaskStatus } from "./tasks";
 import { REVIEW_RESPONSE_HOURS } from "./work-clock";
 
@@ -42,10 +42,16 @@ export function tierFor(score: number): string {
   if (score >= 85) return "Tier 1";
   if (score >= 70) return "Tier 2";
   if (score >= 50) return "Tier 3";
-  return "Tier 4";
+  // The design has three tiers; below 50 is "Needs improvement", not a Tier 4 (live test, Dec 2026).
+  return NEEDS_IMPROVEMENT;
 }
+export const NEEDS_IMPROVEMENT = "Needs improvement";
 
-export const TIER_NAME: Record<string, string> = { "Tier 1": "Top Performer", "Tier 2": "Strong", "Tier 3": "Developing", "Tier 4": "Needs support" };
+export const TIER_NAME: Record<string, string> = { "Tier 1": "Top Performer", "Tier 2": "Strong", "Tier 3": "Developing" };
+/** "Tier 1 · Top Performer", or "Needs improvement" (older snapshots stored that as "Tier 4"). */
+export const tierLabel = (tier: string) => (tier in TIER_NAME ? `${tier} · ${TIER_NAME[tier]}` : NEEDS_IMPROVEMENT);
+/** The tier on its own: older "Tier 4" snapshots read as "Needs improvement". */
+export const tierShort = (tier: string) => (tier in TIER_NAME ? tier : NEEDS_IMPROVEMENT);
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const pct = (n: number, d: number) => (d ? (n / d) * 100 : null);
@@ -65,7 +71,7 @@ export function workloadPoints(active: number): number {
  * (no finished work) score 0, so the score only rises as work is handed in.
  */
 export function monthScore(tasks: ScoreTask[], month: string, now: Date, timeZone: string, activeNow?: number, reviews: ReviewItem[] = []): MonthScore | null {
-  const due = tasks.filter((t) => t.status !== "DECLINED" && taskMonth(t, timeZone) === month);
+  const due = tasks.filter((t) => !isVoid(t.status) && taskMonth(t, timeZone) === month);
   if (!due.length) return null;
   const done = due.filter((t) => t.status === "COMPLETED");
   let onTime = 0;

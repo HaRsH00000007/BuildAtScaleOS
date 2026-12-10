@@ -2,9 +2,8 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { useFormStatus } from "react-dom";
 import { PeoplePicker } from "@/components/people-picker";
-import { ActionForm, Field } from "@/components/forms";
+import { ActionForm, useFormPending, Field } from "@/components/forms";
 import { buttonClass, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
 
@@ -26,7 +25,7 @@ export type ClientValues = {
 };
 
 function Save({ label }: { label: string }) {
-  const { pending } = useFormStatus();
+  const pending = useFormPending();
   return (
     <button type="submit" disabled={pending} className={buttonClass("primary")}>
       {pending ? "Saving…" : label}

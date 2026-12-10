@@ -2,13 +2,11 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { useFormStatus } from "react-dom";
-import { ActionForm, Field, SubmitButton } from "@/components/forms";
+import { ActionForm, useFormPending, Field, SubmitButton } from "@/components/forms";
 import { buttonClass, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
 import { NEW_OPTION } from "@/lib/list-names";
 import { formatTimeSlot, PRIORITIES, PRIORITY_LABEL, TIME_SLOTS, type Priority } from "@/lib/ops-metrics";
-import { logTime } from "./actions";
 
 // The UI handoff's New task form (NewTask.html): title; project with its client shown; assignee and reviewer (the
 // project lead by default); due date; task type; priority pills; asset format; more options for notes, blocker and
@@ -17,7 +15,7 @@ import { logTime } from "./actions";
 // list ends with "+ Add new format…", and the estimate takes any number of hours (0.3 used to block the form silently).
 
 type ProjectOption = { id: string; name: string; clients: string[]; leadId: string | null; members: { id: string; name: string }[] };
-type TaskTypeOption = { id: string; name: string; department: string };
+type TaskTypeOption = { id: string; name: string };
 type TaskValues = {
   title: string;
   description: string | null;
@@ -38,7 +36,7 @@ type TaskValues = {
 const orgToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
 function CreateButton({ label }: { label: string }) {
-  const { pending } = useFormStatus();
+  const pending = useFormPending();
   return (
     <button type="submit" disabled={pending} className={buttonClass("primary")}>
       {pending ? "Saving…" : label}
@@ -63,6 +61,7 @@ export function TaskForm({
     blockerTypes: { id: string; name: string }[];
     people: { id: string; name: string }[];
     priorityLabels?: Record<Priority, string>;
+    canAddLists?: boolean;
   };
   task?: TaskValues;
   defaultProjectId?: string;
@@ -179,12 +178,13 @@ export function TaskForm({
                   </select>
                 </Field>
               </div>
+              {!task && <p className="-mt-1 text-xs text-muted">Past dates can&rsquo;t be picked. The assignee is asked once to confirm this date or propose another, with a reason.</p>}
               <Field label="Task type" name="taskTypeId" error={err.taskTypeId}>
                 <select id="taskTypeId" name="taskTypeId" defaultValue={task?.taskTypeId ?? ""} className="input">
                   <option value="">General</option>
                   {options.taskTypes.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.department} · {t.name}
+                      {t.name}
                     </option>
                   ))}
                 </select>
@@ -220,7 +220,7 @@ export function TaskForm({
                       {a}
                     </option>
                   ))}
-                  <option value={NEW_OPTION}>+ Add new format…</option>
+                  {options.canAddLists && <option value={NEW_OPTION}>+ Add new format…</option>}
                 </select>
                 {assetFormat === NEW_OPTION && (
                   <>
@@ -238,14 +238,11 @@ export function TaskForm({
             <details className="group border-t border-line pt-4" open={!!(task?.notes || task?.description || task?.hideFromClientReport || err.notes || err.blockerTypeId)}>
               <summary className="cursor-pointer list-none text-sm font-medium text-ink">
                 <span className="mr-1.5 inline-block transition group-open:rotate-90">▸</span>
-                More options: details, notes, blocker, hide from client report
+                More options: details, blocker, hide from client report
               </summary>
               <div className="mt-4 space-y-4">
                 <Field label="Details" name="description" error={err.description}>
                   <textarea id="description" name="description" rows={3} defaultValue={task?.description ?? ""} className="input" placeholder="The brief: what to make and anything to keep in mind" />
-                </Field>
-                <Field label="Notes" name="notes" error={err.notes}>
-                  <textarea id="notes" name="notes" rows={2} defaultValue={task?.notes ?? ""} className="input" placeholder="Running remarks the team should see" />
                 </Field>
                 {!task && (
                   <Field label="Blocker" name="blockerTypeId" error={err.blockerTypeId}>
@@ -289,27 +286,6 @@ export function TaskForm({
           </div>
         );
       }}
-    </ActionForm>
-  );
-}
-
-export function LogTimeForm({ taskId, today }: { taskId: string; today: string }) {
-  return (
-    <ActionForm action={logTime.bind(null, taskId)}>
-      {(state) => (
-        <div className="grid items-end gap-2 sm:grid-cols-[150px_100px_1fr_auto]">
-          <Field label="Date" name="date" error={state.fieldErrors?.date}>
-            <input id="date" name="date" type="date" defaultValue={today} max={today} className="input" />
-          </Field>
-          <Field label="Hours" name="hours" error={state.fieldErrors?.hours}>
-            <input id="hours" name="hours" type="number" min={0.25} step={0.25} className="input" />
-          </Field>
-          <Field label="Note" name="note" error={state.fieldErrors?.note}>
-            <input id="note" name="note" className="input" />
-          </Field>
-          <SubmitButton>Log time</SubmitButton>
-        </div>
-      )}
     </ActionForm>
   );
 }

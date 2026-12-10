@@ -119,3 +119,15 @@ describe("whose clock runs", () => {
     expect(totalReviewWaitHours(events, ist("2026-12-04", "10:00"), span)).toBe(6);
   });
 });
+
+describe("overnight custom hours", () => {
+  it("8 PM to 2 AM counts across midnight, on the shift's working days", () => {
+    const c = emptyCalendar(TZ, { custom: new Map([["n1", [{ from: "2026-12-01", until: null, start: 20 * 60, end: 2 * 60 }]]]) });
+    // Tue 1 Dec 9 PM to Wed 2 Dec 1 AM: all inside the shift.
+    expect(workingHours(c, "n1", ist("2026-12-01", "21:00"), ist("2026-12-02", "01:00"))).toBe(4);
+    // Wed 2 Dec 10 AM to 6 PM: outside it.
+    expect(workingHours(c, "n1", ist("2026-12-02", "10:00"), ist("2026-12-02", "18:00"))).toBe(0);
+    // Sat 5 Dec 8 PM shift runs into Sunday 2 AM; nothing starts on Sunday night.
+    expect(workingHours(c, "n1", ist("2026-12-05", "20:00"), ist("2026-12-07", "03:00"))).toBe(6);
+  });
+});

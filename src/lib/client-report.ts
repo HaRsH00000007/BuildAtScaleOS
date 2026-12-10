@@ -4,7 +4,7 @@
 // The week runs Sunday to Saturday. A week's draft is ready on Friday at 6 PM IST and goes out on Saturday at 10:00 IST
 // once approved; until Friday evening the screens show last week's report. Three parts, as in the handoff:
 // 1 · Review: done this week, 2 · Preview: coming up, 3 · Action: what we need from the client.
-import { dateDay, dayIn, sheetSla, taskMonth, type SheetTask } from "./ops-metrics";
+import { dateDay, isVoid, dayIn, sheetSla, taskMonth, type SheetTask } from "./ops-metrics";
 import type { TaskStatus } from "./tasks";
 
 export type ReportTask = SheetTask & {
@@ -62,9 +62,10 @@ export function weekLabel(weekStart: string): string {
   return a.split(" ")[1] === b.split(" ")[1] ? `${a.split(" ")[0]} to ${b}` : `${a} to ${b}`;
 }
 
-/** The Friday 6 PM the draft was ready, as "Fri 13 Nov, 6:00 PM". */
+/** The Friday 6 PM the draft was ready, as "13 Nov 2026, 6:00 PM" (the one date format). */
 export function draftedLabel(weekStart: string): string {
-  return `Fri ${short(addDays(weekStart, DRAFT_DAY))}, 6:00 PM`;
+  const fri = addDays(weekStart, DRAFT_DAY);
+  return `${short(fri)} ${fri.slice(0, 4)}, 6:00 PM`;
 }
 
 /** Tasks the report shows: not hidden from client reports (unless added back) and not left out. */
@@ -112,13 +113,15 @@ export function buildReport(input: {
 }): ReportContent {
   const { tasks, weekStart, now, timeZone, choice } = input;
   const end = addDays(weekStart, 6);
-  const shown = tasks.filter((t) => t.status !== "DECLINED" && visible(t, choice));
+  const today = dayIn(now, timeZone);
+  const shown = tasks.filter((t) => !isVoid(t.status) && visible(t, choice));
   const done = doneInWeek(shown, weekStart, timeZone).map((t) => ({ id: t.id, title: t.title, meta: doneMeta(t, now, timeZone) }));
   const next = shown
     .filter((t) => t.status !== "COMPLETED" && t.deadline && dateDay(t.deadline) <= addDays(end, UPCOMING_DAYS))
     .sort((a, b) => a.deadline!.getTime() - b.deadline!.getTime())
     .slice(0, 5)
-    .map((t) => ({ id: t.id, title: t.title, meta: `due ${short(dateDay(t.deadline!))}` }));
+    // Past their date: shown as overdue, not as coming up (live test, Dec 2026).
+    .map((t) => ({ id: t.id, title: t.title, meta: dateDay(t.deadline!) < today ? `overdue, was due ${short(dateDay(t.deadline!))}` : `due ${short(dateDay(t.deadline!))}` }));
   const actions = clientActions(shown);
 
   // Delivered and on time: the month the week ends in, counted the same way as the pipeline.

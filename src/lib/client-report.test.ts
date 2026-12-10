@@ -27,7 +27,7 @@ describe("weekly client report (UI handoff)", () => {
   it("labels the week and the draft time", () => {
     expect(weekLabel("2026-11-08")).toBe("8 to 14 Nov");
     expect(weekLabel("2026-11-29")).toBe("29 Nov to 5 Dec");
-    expect(draftedLabel("2026-11-08")).toBe("Fri 13 Nov, 6:00 PM");
+    expect(draftedLabel("2026-11-08")).toBe("13 Nov 2026, 6:00 PM");
   });
 
   it("hides tasks marked hidden from client reports unless added back, and drops left-out ones", () => {

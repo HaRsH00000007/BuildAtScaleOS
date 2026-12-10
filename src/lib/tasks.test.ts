@@ -6,20 +6,20 @@ const assigner = { isAssignee: false, isAssigner: true };
 
 describe("task workflow (matches demo board buttons)", () => {
   it("assignee buttons per column", () => {
-    expect(allowedCommands("PIPELINE", assignee)).toEqual(["start", "deny", "complete"]);
+    expect(allowedCommands("PIPELINE", assignee)).toEqual(["start", "deny", "hold", "complete"]);
     expect(allowedCommands("IN_PROGRESS", assignee)).toEqual(["hold", "complete"]);
-    expect(allowedCommands("ON_HOLD", assignee)).toEqual(["resume"]);
+    expect(allowedCommands("ON_HOLD", assignee)).toEqual(["unblock"]);
     expect(allowedCommands("PENDING_APPROVAL", assignee)).toEqual([]);
   });
 
   it("assigner buttons per column", () => {
     // With no reviewer picked, whoever assigned the task reviews it, so they can also mark it done.
-    expect(allowedCommands("PIPELINE", assigner)).toEqual(["complete", "done", "edit", "delete", "reassign"]);
-    expect(allowedCommands("IN_PROGRESS", assigner)).toEqual(["complete", "done", "edit", "delete"]);
+    expect(allowedCommands("PIPELINE", assigner)).toEqual(["hold", "complete", "done", "edit", "delete", "reassign"]);
+    expect(allowedCommands("IN_PROGRESS", assigner)).toEqual(["hold", "complete", "done", "edit", "delete"]);
     expect(allowedCommands("PENDING_APPROVAL", assigner)).toEqual(["approve", "reject", "client_review"]);
     expect(allowedCommands("CLIENT_REVIEW", assigner)).toEqual(["approve", "reject"]);
     expect(allowedCommands("COMPLETED", assigner)).toEqual(["revert"]);
-    expect(allowedCommands("ON_HOLD", assigner)).toEqual(["done", "edit", "delete"]);
+    expect(allowedCommands("ON_HOLD", assigner)).toEqual(["unblock", "done", "edit", "delete"]);
     expect(allowedCommands("DECLINED", assigner)).toEqual(["reassign"]);
   });
 
@@ -28,7 +28,7 @@ describe("task workflow (matches demo board buttons)", () => {
     expect(applyAction("PENDING_APPROVAL", "approve", assigner)).toEqual({ status: "COMPLETED" });
     expect(applyAction("PENDING_APPROVAL", "approve", assignee)).toHaveProperty("error");
     expect(applyAction("COMPLETED", "start", assignee)).toHaveProperty("error");
-    expect(allowedActions("REJECTED", assignee)).toEqual(["resume"]);
+    expect(allowedActions("REJECTED", assignee)).toEqual(["hold", "resume"]);
   });
 
   it("lets the task's reviewer decide, but not start or reopen", () => {

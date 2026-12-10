@@ -55,6 +55,19 @@ function refresh() {
   revalidatePath("/ops/pipeline");
 }
 
+/** A short code no other client uses: the one typed, or one made from the name (ACM, ACM2…) when left blank. Two
+ * clients used to end up with the same badge (live test, Dec 2026). */
+async function settleClientCode(name: string, typed: string | undefined, exceptId: string | null): Promise<{ code: string } | { error: string }> {
+  const taken = new Set((await db.client.findMany({ where: exceptId ? { id: { not: exceptId } } : {}, select: { code: true, name: true } })).map((c) => (c.code ?? c.name.replace(/[^A-Za-z0-9]/g, "").slice(0, 3)).toUpperCase()));
+  if (typed) return taken.has(typed) ? { error: `Another client already uses ${typed}. Pick a different short code.` } : { code: typed };
+  const base = name.replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase() || "CLI";
+  for (let n = 1; n < 100; n++) {
+    const code = n === 1 ? base : `${base}${n}`;
+    if (!taken.has(code)) return { code };
+  }
+  return { code: `${base}${Date.now() % 1000}` };
+}
+
 /** Create (no id) or update a client with its contacts. */
 export async function saveClient(id: string | null, _: ActionState, formData: FormData): Promise<ActionState> {
   let savedId: string;
@@ -70,9 +83,11 @@ export async function saveClient(id: string | null, _: ActionState, formData: Fo
     if (parsed.data.accountLeadId && !(await db.user.findFirst({ where: { id: parsed.data.accountLeadId, status: "ACTIVE" } }))) {
       return { error: "Please fix the highlighted fields.", fieldErrors: { accountLeadId: ["Choose an active team member"] } };
     }
+    const code = await settleClientCode(parsed.data.name, parsed.data.code, id);
+    if ("error" in code) return { error: "Please fix the highlighted fields.", fieldErrors: { code: [code.error] } };
     const data = {
       name: parsed.data.name,
-      code: parsed.data.code ?? null,
+      code: code.code,
       accountLeadId: parsed.data.accountLeadId ?? null,
       reportByEmail: parsed.data.reportByEmail,
       reportByWhatsapp: parsed.data.reportByWhatsapp,
@@ -90,6 +105,17 @@ export async function saveClient(id: string | null, _: ActionState, formData: Fo
   }
   refresh();
   redirect(`/clients?client=${savedId}`);
+}
+
+/** Archive (or bring back) a client: hidden from lists, pickers and weekly reports; nothing is deleted. */
+export async function setClientArchived(formData: FormData) {
+  await assertPermission("clients.manage");
+  const id = String(formData.get("id"));
+  const archive = formData.get("archive") === "1";
+  await db.client.update({ where: { id }, data: { archivedAt: archive ? new Date() : null } });
+  refresh();
+  revalidatePath("/home");
+  redirect(archive ? "/clients" : `/clients?client=${id}`);
 }
 
 export async function deleteClient(formData: FormData) {

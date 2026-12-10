@@ -2,7 +2,7 @@
 
 import Form from "next/form";
 import { useRouter } from "next/navigation";
-import { useActionState, useState, type ReactNode } from "react";
+import { useActionState, useRef, useState, type ReactNode } from "react";
 import { ActionForm, Field, SubmitButton } from "@/components/forms";
 import { buttonClass, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/actions";
@@ -197,9 +197,11 @@ export function BlockerForm({
   blockerTypes,
   initial,
   submitLabel,
+  allowNew = false,
 }: {
   action: (state: ActionState, formData: FormData) => Promise<ActionState>;
   blockerTypes: { id: string; name: string }[];
+  allowNew?: boolean;
   initial?: { blockerTypeId?: string | null; blockerNote?: string | null; clientAction?: string | null };
   submitLabel: string;
 }) {
@@ -217,7 +219,7 @@ export function BlockerForm({
                   {b.name}
                 </option>
               ))}
-              <option value={NEW_BLOCKER}>+ Add a new blocker…</option>
+              {allowNew && <option value={NEW_BLOCKER}>+ Add a new blocker…</option>}
             </select>
           </Field>
           {choice === NEW_BLOCKER && (
@@ -238,25 +240,6 @@ export function BlockerForm({
   );
 }
 
-/** Notes / Remarks editor in the task panel. */
-export function NotesForm({ action, notes }: { action: (state: ActionState, formData: FormData) => Promise<ActionState>; notes: string | null }) {
-  const [value, setValue] = useState(notes ?? ""); // controlled so a failed save keeps what was typed
-  return (
-    <ActionForm action={action} className="space-y-2">
-      {(state) => (
-        <>
-          <Field label="Notes / Remarks" name="notes" error={state.fieldErrors?.notes}>
-            <textarea id="notes" name="notes" rows={3} className="input" value={value} onChange={(e) => setValue(e.target.value)} maxLength={2000} placeholder="Progress, decisions, anything the team should know" />
-          </Field>
-          <SubmitButton size="sm" variant="secondary">
-            Save notes
-          </SubmitButton>
-        </>
-      )}
-    </ActionForm>
-  );
-}
-
 /** "Submit round N for review": the preview link and what changed. Submitting completes the task for review. */
 export function SubmitRoundForm({ action, round, link }: { action: (state: ActionState, formData: FormData) => Promise<ActionState>; round: number; link: string | null }) {
   const [state, formAction, pending] = useActionState(action, {});
@@ -264,7 +247,8 @@ export function SubmitRoundForm({ action, round, link }: { action: (state: Actio
     <form action={formAction} className="space-y-3">
       <h3 className="text-[15px] font-semibold text-ink">Submit round {round} for review</h3>
       <Field label="Frame.io or preview link" name="link" error={state.fieldErrors?.link}>
-        <input id="link" name="link" type="url" required defaultValue={link ?? ""} placeholder="https://app.frame.io/reviews/…" className="input" />
+        {/* Round 2 onwards starts empty: resending the previous round's link by mistake was easy (live test, Dec 2026). */}
+        <input id="link" name="link" type="url" required defaultValue={round > 1 ? "" : (link ?? "")} placeholder="https://app.frame.io/reviews/…" className="input" />
       </Field>
       <Field label="What changed" name="note" error={state.fieldErrors?.note}>
         <textarea id="note" name="note" rows={2} maxLength={2000} placeholder={round > 1 ? "What you fixed since the last round" : "Anything the reviewer should know"} className="input" />
@@ -273,6 +257,33 @@ export function SubmitRoundForm({ action, round, link }: { action: (state: Actio
       <button type="submit" disabled={pending} className={buttonClass("primary")}>
         {pending ? "Submitting…" : "Submit for review"}
       </button>
+    </form>
+  );
+}
+
+/** Mark as done from Revisions: the final link first, so the final version is on record. */
+export function FinalLinkForm({ action, cancelHref }: { action: (state: ActionState, formData: FormData) => Promise<ActionState>; cancelHref: string }) {
+  const router = useRouter();
+  const [state, formAction, pending] = useActionState(async (prev: ActionState, formData: FormData) => {
+    const result = await action(prev, formData);
+    if (!result.error) router.replace(cancelHref, { scroll: false });
+    return result;
+  }, {});
+  return (
+    <form action={formAction} className="space-y-3">
+      <h3 className="text-[15px] font-semibold text-ink">Mark as done</h3>
+      <Field label="Final link" name="link" error={state.fieldErrors?.link}>
+        <input id="final-link" name="link" type="url" required placeholder="https://app.frame.io/reviews/…" className="input" />
+      </Field>
+      {state.error && !state.fieldErrors && <p className="text-xs text-bad">{state.error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" disabled={pending} className={buttonClass("primary")}>
+          {pending ? "Saving…" : "Mark as done"}
+        </button>
+        <a href={cancelHref} className={buttonClass("secondary")}>
+          Cancel
+        </a>
+      </div>
     </form>
   );
 }
@@ -296,13 +307,21 @@ export function ReviewDecisionForm({
         <h3 className="text-[15px] font-semibold text-ink">{clientStage ? "With the client: record their answer" : `Round ${round} is waiting on you`}</h3>
         {link && (
           <a href={link} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-ink underline underline-offset-2">
-            Open in Frame.io ↗
+            Open submission ↗
           </a>
         )}
       </div>
       <Field label="Feedback (required to request changes)" name="feedback" error={state.fieldErrors?.feedback}>
         <textarea id="feedback" name="feedback" rows={2} maxLength={2000} placeholder="What should change, or a note for the record" className="input" />
       </Field>
+      <label className="flex cursor-pointer items-start gap-2.5 text-sm text-ink">
+        <input type="checkbox" name="incomplete" className="mt-0.5 size-4 accent-ink" />
+        <span>
+          This version is incomplete
+          <span className="block text-xs text-muted">It doesn&rsquo;t count as the first submission for on-time. Use with Request changes.</span>
+        </span>
+      </label>
+      {state.fieldErrors?.incomplete && <p className="text-xs text-bad">{state.fieldErrors.incomplete[0]}</p>}
       {state.error && !state.fieldErrors && <p className="text-xs text-bad">{state.error}</p>}
       <div className="flex flex-wrap gap-2">
         <button type="submit" name="decision" value="approve" disabled={pending} className={buttonClass("primary")}>
@@ -321,18 +340,83 @@ export function ReviewDecisionForm({
   );
 }
 
-/** Comment box under the activity feed. The form remounts after each post, which clears it. */
-export function CommentForm({ action }: { action: (state: ActionState, formData: FormData) => Promise<ActionState> }) {
+/** Comment box under the activity feed, with an @mention list: typing @ shows matching people, picking one inserts
+ * "@Full Name" (the Inbox tells them). The form remounts after each post, which clears it. */
+export function CommentForm({ action, people = [] }: { action: (state: ActionState, formData: FormData) => Promise<ActionState>; people?: string[] }) {
   const [posted, setPosted] = useState(0);
+  const [query, setQuery] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
   const [state, formAction, pending] = useActionState(async (prev: ActionState, formData: FormData) => {
     const result = await action(prev, formData);
-    if (!result.error) setPosted((n) => n + 1);
+    if (!result.error) {
+      setPosted((n) => n + 1);
+      setQuery(null);
+    }
     return result;
   }, {});
+  const matches = query == null ? [] : people.filter((p) => p.toLowerCase().split(/\s+/).some((w) => w.startsWith(query.toLowerCase())) || p.toLowerCase().startsWith(query.toLowerCase())).slice(0, 6);
+  const readQuery = (el: HTMLTextAreaElement) => {
+    const before = el.value.slice(0, el.selectionStart);
+    const m = before.match(/(?:^|\s)@([\p{L}]*)$/u);
+    setQuery(m ? m[1] : null);
+    setActive(0);
+  };
+  const pick = (name: string) => {
+    const el = boxRef.current;
+    if (!el) return;
+    const caret = el.selectionStart;
+    const before = el.value.slice(0, caret).replace(/@([\p{L}]*)$/u, `@${name} `);
+    el.value = before + el.value.slice(caret);
+    el.focus();
+    el.setSelectionRange(before.length, before.length);
+    setQuery(null);
+  };
   return (
-    <form key={posted} action={formAction} className="flex items-start gap-2">
+    <form key={posted} action={formAction} className="relative flex items-start gap-2">
       <div className="min-w-0 flex-1">
-        <textarea name="body" rows={1} required maxLength={2000} placeholder="Comment" aria-label="Comment" className="input min-h-11 resize-y" />
+        <textarea
+          ref={boxRef}
+          name="body"
+          rows={1}
+          required
+          maxLength={2000}
+          placeholder="Comment · type @ to mention someone"
+          aria-label="Comment"
+          aria-autocomplete="list"
+          aria-expanded={matches.length > 0}
+          className="input min-h-11 resize-y"
+          onInput={(e) => readQuery(e.currentTarget)}
+          onClick={(e) => readQuery(e.currentTarget)}
+          onKeyDown={(e) => {
+            if (!matches.length) return;
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              setActive((i) => (i + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+            } else if (e.key === "Enter" || e.key === "Tab") {
+              e.preventDefault();
+              pick(matches[active]!);
+            } else if (e.key === "Escape") setQuery(null);
+          }}
+        />
+        {matches.length > 0 && (
+          <ul role="listbox" aria-label="People to mention" className="absolute bottom-full left-0 z-20 mb-1 w-64 rounded-xl border border-line bg-surface p-1 shadow-lg">
+            {matches.map((name, i) => (
+              <li key={name} role="option" aria-selected={i === active}>
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    pick(name);
+                  }}
+                  className={cx("flex min-h-10 w-full items-center rounded-lg px-2.5 text-left text-sm text-ink", i === active ? "bg-selected" : "hover:bg-selected")}
+                >
+                  {name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         {state.error && <p className="mt-1 text-xs text-bad">{state.fieldErrors?.body?.[0] ?? state.error}</p>}
       </div>
       <button type="submit" disabled={pending} className={buttonClass("secondary")}>

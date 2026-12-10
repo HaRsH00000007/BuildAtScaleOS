@@ -8,7 +8,7 @@ import { db } from "@/lib/db";
 import { computeFinancials, formatINR, isMonthScoped } from "@/lib/finance";
 import { formatPct, monthLabel } from "@/lib/format";
 import { BILLING_LABEL } from "@/lib/labels";
-import { completionPct, dueText, isOpen, isOverdue, PIPELINE_STATUS_LABEL, PIPELINE_STATUSES, sheetSla, dayIn, dateDay, type DueTone } from "@/lib/ops-metrics";
+import { completionPct, isVoid, dueText, isOverdue, PIPELINE_STATUS_LABEL, PIPELINE_STATUSES, sheetSla, dayIn, dateDay, type DueTone } from "@/lib/ops-metrics";
 import { PORTFOLIO_STATUS_LABEL } from "@/lib/ops-portfolio";
 import { TIME_ZONE } from "@/lib/org";
 import { canManageProject, canSeeProjectFinance, canViewProject, loadFinanceTotals } from "@/lib/projects";
@@ -16,9 +16,8 @@ import { when } from "@/components/task-sections";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
 import { archiveProject, restoreProject } from "../actions";
 import { navParams, readNavigator } from "../navigator";
-import { ExpensesTab, FINANCE_TABS, InvoicesTab, MembersTab, OverviewTab, PLACEHOLDER_TABS, PlaceholderTab, TAB_LABEL, TABS, TasksTab, type Tab } from "../workspace-tabs";
+import { ExpensesTab, FINANCE_TABS, InvoicesTab, MembersTab, OverviewTab, TAB_LABEL, TABS, type Tab } from "../workspace-tabs";
 import { profitabilityEnabled } from "@/lib/deploy";
-import { WorkstreamDialog, WorkstreamIntro } from "../workspace-forms";
 
 // Project page (UI handoff: Project.html): breadcrumb, header with client chips, lead, dates and status; progress with
 // Open / Overdue / On-time / Avg revisions and counts by stage; the task list (Open / Done) beside the client card and
@@ -26,7 +25,7 @@ import { WorkstreamDialog, WorkstreamIntro } from "../workspace-forms";
 
 const DUE_TEXT: Record<DueTone, string> = { red: "text-bad", amber: "text-warn", ink: "text-ink", grey: "text-muted", green: "text-good" };
 const DUE_DOT: Record<DueTone, string> = { red: "bg-bad", amber: "bg-warn", ink: "bg-ink", grey: "bg-subtle", green: "bg-good" };
-const shortDay = (d: Date | null) => (d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : null);
+const shortDay = (d: Date | null) => (d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : null);
 
 export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SearchParams }) {
   const user = await requireUser();
@@ -79,11 +78,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   ]);
   const finance = showFinance && profitability ? computeFinancials({ value: Number(project.value), ...(await loadFinanceTotals(project, month)) }) : null;
   const lead = project.members.find((m) => m.role === "MANAGER")?.user.name;
-  const memberOptions = project.members.map((m) => ({ id: m.user.id, name: m.user.name }));
   const clients = [project.client, ...project.otherClients.map((o) => o.client)];
 
   // Progress figures.
-  const counted = project.tasks.filter((t) => t.status !== "DECLINED");
+  const counted = project.tasks.filter((t) => !isVoid(t.status));
   const done = counted.filter((t) => t.status === "COMPLETED");
   const open = counted.filter((t) => t.status !== "COMPLETED");
   const pct = completionPct(project.tasks);
@@ -308,41 +306,13 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         </Card>
       )}
 
-      <section className="overflow-hidden rounded-2xl bg-ink text-on-dark">
-        <div className="flex flex-wrap items-center gap-4 px-5 py-4">
-          <h3 className="text-[15px] font-semibold">Workstreams</h3>
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm">
-            {project.workstreams.length === 0 ? (
-              <span className="text-on-dark-muted">No workstreams yet. Split this project into areas such as SEO or Paid Media.</span>
-            ) : (
-              <>
-                <Link href={here({ ws: undefined })} className={cx("rounded-full border px-3 py-1", !sp.ws ? "border-on-dark text-on-dark" : "border-ink-700 text-on-dark-muted hover:text-on-dark")}>
-                  All
-                </Link>
-                {project.workstreams.map((w) => (
-                  <Link
-                    key={w.id}
-                    href={here({ ws: w.id, tab: "tasks" })}
-                    title={w.description ?? undefined}
-                    className={cx("rounded-full border px-3 py-1", sp.ws === w.id ? "border-on-dark text-on-dark" : "border-ink-700 text-on-dark-muted hover:text-on-dark")}
-                  >
-                    {w.name} <span className="text-xs opacity-70">· {w._count.tasks} tasks</span>
-                  </Link>
-                ))}
-              </>
-            )}
-          </div>
-          {manage && <WorkstreamDialog projectId={id} members={memberOptions} currentUserId={user.id} triggerClass="h-9 rounded-[10px] bg-on-dark px-4 text-sm font-medium text-ink hover:bg-white" />}
-        </div>
-      </section>
-
       <nav className="flex gap-1 overflow-x-auto rounded-2xl border border-line bg-surface p-1.5 text-sm" aria-label="Project sections">
         {tabs.map((t) => (
           <Link
             key={t}
             href={here({ tab: t === "overview" ? undefined : t })}
             aria-current={tab === t ? "page" : undefined}
-            className={cx("rounded-[10px] px-4 py-2 whitespace-nowrap", tab === t ? "bg-ink font-medium text-on-dark" : "text-muted hover:text-ink", PLACEHOLDER_TABS[t] && tab !== t && "text-subtle")}
+            className={cx("rounded-[10px] px-4 py-2 whitespace-nowrap", tab === t ? "bg-ink font-medium text-on-dark" : "text-muted hover:text-ink")}
           >
             {TAB_LABEL[t]}
           </Link>
@@ -351,25 +321,12 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
 
       {tab === "overview" && (
         <>
-          {manage && project.workstreams.length === 0 && (
-            <WorkstreamIntro projectId={id}>
-              <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-line bg-surface p-5 pr-12">
-                <div className="min-w-0 flex-1">
-                  <div className="text-[15px] font-semibold text-ink">Split this project into workstreams</div>
-                  <p className="text-sm text-muted">Group tasks and people by area, such as SEO or Paid Media. Each workstream can be used to filter the project&apos;s tasks.</p>
-                </div>
-                <WorkstreamDialog projectId={id} members={memberOptions} currentUserId={user.id} trigger="+ Add workstream" />
-              </div>
-            </WorkstreamIntro>
-          )}
           <OverviewTab project={project} month={month} />
         </>
       )}
-      {tab === "tasks" && <TasksTab projectId={id} workstreams={project.workstreams} workstreamId={sp.ws} manage={manage} params={{ ...navParams(sp), tab: "tasks", ws: sp.ws }} />}
       {tab === "members" && <MembersTab projectId={id} members={project.members} manage={manage} />}
       {tab === "expenses" && <ExpensesTab project={project} month={month} showFinance={showFinance} manage={manage} editEntryId={sp.entry} />}
       {tab === "invoices" && <InvoicesTab projectId={id} showFinance={showFinance} />}
-      {PLACEHOLDER_TABS[tab] && <PlaceholderTab tab={tab} />}
     </div>
   );
 }

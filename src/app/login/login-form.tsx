@@ -1,12 +1,11 @@
 "use client";
 
-import { useFormStatus } from "react-dom";
-import { ActionForm, Field } from "@/components/forms";
+import { ActionForm, useFormPending, Field } from "@/components/forms";
 import { buttonClass, cx } from "@/components/ui";
 import { login } from "./actions";
 
 function SignInButton() {
-  const { pending } = useFormStatus();
+  const pending = useFormPending();
   return (
     <button type="submit" disabled={pending} className={cx(buttonClass("primary"), "h-12 w-full text-[15px]")}>
       {pending ? "Signing in…" : "Sign in"}

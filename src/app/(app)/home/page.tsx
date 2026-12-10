@@ -1,20 +1,26 @@
 import Link from "next/link";
 import type { Prisma } from "@prisma/client";
 import { cx, Dot, LinkButton, ProgressBar, Segmented } from "@/components/ui";
-import { requirePermission } from "@/lib/auth";
+import { can, requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { monthLabel } from "@/lib/format";
-import { completionPct, dateDay, dayIn, dueText, isInReview, isOpen, isOverdue, PIPELINE_STATUS_LABEL, sheetSla, taskMonth, type DueTone } from "@/lib/ops-metrics";
+import { completionPct, isPastDue, VOID_STATUSES, dateDay, dayIn, dueText, isInReview, isOpen, isOverdue, PIPELINE_STATUS_LABEL, sheetSla, taskMonth, type DueTone } from "@/lib/ops-metrics";
 import { monthOptions } from "@/lib/ops-pipeline";
 import { ON_TIME_TARGET } from "@/lib/ops-overview";
 import { TIME_ZONE } from "@/lib/org";
 import { offToday, restoreReviewersAfterLeave } from "@/lib/leave";
-import { monthScore } from "@/lib/performance";
+import { monthScore, tierShort } from "@/lib/performance";
 import { activeByPerson, liveMonth, loadReviewItems, loadScoreTasks, lockFinishedMonths, monthBoard, SCORE_TASK_SELECT } from "@/lib/performance-data";
 import { FilterForm } from "../ops/pipeline/pipeline-forms";
 import { InboxBell } from "@/components/mobile-nav";
 import { unreadCount } from "@/lib/inbox";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
+import { answerBy, dayValue, formatDue, formatInstant, shortDue } from "@/lib/deadline-agreement";
+import { loadWorkCalendar } from "@/lib/work-calendar";
+import { answerDateRequest, confirmDeadline, requestDate, stillWorking } from "../ops/pipeline/actions";
+import { InlineAction } from "@/components/forms";
+import { stuckTasks } from "@/lib/stuck-tasks";
+import { DateDecision, DateQuestion } from "../ops/pipeline/deadline-forms";
 
 // Home (UI handoff: Main.html). Just me / Everyone; Month, Client and Project filters; four key numbers; My day (or
 // Team queue); At risk; the leaderboard (rank and score only); project health. Every row opens the task or project.
@@ -46,7 +52,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
   const client = params.client || undefined;
   const project = params.project || undefined;
 
-  const filter: Prisma.TaskWhereInput[] = [{ status: { not: "DECLINED" } }];
+  const filter: Prisma.TaskWhereInput[] = [{ status: { notIn: VOID_STATUSES } }];
   if (client) filter.push({ project: { OR: [{ clientId: client }, { otherClients: { some: { clientId: client } } }] } });
   if (project) filter.push({ projectId: project });
 
@@ -69,10 +75,12 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
     }),
     loadScoreTasks(),
     db.user.findMany({ where: { status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    db.client.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db.client.findMany({ where: { archivedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.project.findMany({
       where: {
         status: { in: ["ACTIVE", "ON_HOLD"] },
+        // The same projects as Clients & Projects shows them (live test, Dec 2026: 6 on Home, 5 there).
+        ...(can(user, "projects.view_all") ? {} : { OR: [{ isPublic: true }, { members: { some: { userId: user.id } } }] }),
         ...(client ? { OR: [{ clientId: client }, { otherClients: { some: { clientId: client } } }] } : {}),
       },
       orderBy: [{ endDate: { sort: "asc", nulls: "last" } }, { name: "asc" }],
@@ -80,6 +88,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
         id: true,
         name: true,
         endDate: true,
+        status: true,
         client: { select: { name: true } },
         members: { where: { role: "MANAGER" }, select: { user: { select: { name: true } } }, take: 1 },
       },
@@ -262,6 +271,9 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
         <span className="hidden text-xs text-subtle md:inline">Numbers, queue and leaderboard update with these filters</span>
       </FilterForm>
 
+      <ConfirmDates userId={user.id} today={today} />
+      <StillOnThese userId={user.id} />
+
       <section aria-label="Key numbers" className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {kpis.map((k) => (
           <Link key={k.label} href={k.href} className="rounded-2xl border border-line bg-surface px-4 py-3 hover:border-ink md:px-5 md:py-4">
@@ -374,7 +386,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
                         {p.name}
                         {p.userId === user.id ? " (you)" : ""}
                       </span>
-                      <span className="block text-xs text-muted">{p.tier}</span>
+                      <span className="block text-xs text-muted">{tierShort(p.tier)}</span>
                     </span>
                     <span className="font-display text-[22px] leading-none text-ink">{p.score.toFixed(1)}</span>
                   </li>
@@ -410,7 +422,10 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
                   <span className="truncate text-sm font-medium text-ink">{p.name}</span>
                   <span className="hidden truncate text-[13px] text-muted sm:block">{p.client.name}</span>
                   <span className="hidden truncate text-[13px] text-muted sm:block">{p.lead}</span>
-                  <span className="hidden text-[13px] text-muted sm:block">{p.endDate ? p.endDate.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "—"}</span>
+                  <span className={cx("hidden text-[13px] sm:block", isPastDue(p, today) ? "font-medium text-bad" : "text-muted")}>
+                    {p.endDate ? p.endDate.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "—"}
+                    {isPastDue(p, today) && " · past due"}
+                  </span>
                   <span className="hidden sm:block">
                     <ProgressBar pct={p.pct} />
                   </span>
@@ -431,5 +446,114 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
         </Link>
       </p>
     </div>
+  );
+}
+
+/** Confirm dates (UI handoff, Main.html): deadlines waiting for my Yes, and dates my assignees asked for. */
+/** Tasks in progress with nothing happening for two working days: one tap to say still on it, or mark it blocked. */
+async function StillOnThese({ userId }: { userId: string }) {
+  const stuck = await stuckTasks(await loadWorkCalendar(), userId);
+  if (!stuck.length) return null;
+  return (
+    <section aria-labelledby="stuck-h" className="mb-5 overflow-hidden rounded-2xl border border-line bg-sunken/70">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5 pt-4 pb-3">
+        <h2 id="stuck-h" className="text-base font-semibold text-ink">
+          Still working on {stuck.length === 1 ? "this" : "these"}, or blocked?
+        </h2>
+        <span className="text-[13px] text-muted">Nothing has happened for two working days</span>
+      </div>
+      {stuck.map((t) => (
+        <div key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-5 py-3">
+          <span className="flex min-w-0 flex-1 flex-col">
+            <Link href={`/ops/pipeline?task=${t.code}&month=all`} className="truncate text-sm font-medium text-ink hover:underline">
+              {t.title}
+            </Link>
+            <span className="text-xs text-muted">{t.project.name}</span>
+          </span>
+          <InlineAction action={stillWorking} hidden={{ id: t.id }}>
+            Still on it
+          </InlineAction>
+          <LinkButton href={`/ops/pipeline?task=${t.code}&month=all&block=1`} variant="secondary" size="sm">
+            Blocked
+          </LinkButton>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+async function ConfirmDates({ userId, today }: { userId: string; today: string }) {
+  const select = {
+    id: true,
+    code: true,
+    title: true,
+    deadline: true,
+    deadlineTime: true,
+    dateAskedAt: true,
+    assigneeId: true,
+    assignedById: true,
+    proposedDeadline: true,
+    proposedTime: true,
+    proposedReason: true,
+    proposedAt: true,
+    proposalMoreTime: true,
+    assignee: { select: { name: true } },
+    assignedBy: { select: { name: true } },
+    project: { select: { name: true } },
+  } as const;
+  const [asks, requests] = await Promise.all([
+    db.task.findMany({ where: { assigneeId: userId, dateAskedAt: { not: null }, dateAgreedAt: null, proposedAt: null, status: { notIn: ["COMPLETED", ...VOID_STATUSES] } }, select, orderBy: { deadline: "asc" }, take: 10 }),
+    db.task.findMany({ where: { assignedById: userId, assigneeId: { not: userId }, proposedAt: { not: null }, status: { notIn: ["COMPLETED", ...VOID_STATUSES] } }, select, orderBy: { proposedAt: "asc" }, take: 10 }),
+  ]);
+  if (!asks.length && !requests.length) return null;
+  const cal = await loadWorkCalendar();
+  const sub = [asks.length ? `${asks.length} to confirm` : "", requests.length ? `${requests.length} ${requests.length === 1 ? "request" : "requests"} to answer` : ""].filter(Boolean).join(" · ");
+  return (
+    <section aria-labelledby="dates-h" className="mb-5 overflow-hidden rounded-2xl border border-line bg-sunken/70">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5 pt-4 pb-3">
+        <h2 id="dates-h" className="text-base font-semibold text-ink">
+          Confirm dates
+        </h2>
+        <span className="text-[13px] text-muted">{sub} · one answer each</span>
+      </div>
+      {asks.map((t) => (
+        <div key={t.id} className="flex flex-col gap-2 border-t border-line px-5 py-3">
+          <Link href={`/ops/pipeline?task=${t.code}&month=all`} className="text-sm font-medium text-ink hover:underline">
+            {t.title}
+          </Link>
+          <span className="text-xs text-muted">
+            {t.assignedBy.name} assigned it · {t.project.name}
+          </span>
+          <DateQuestion
+            id={t.id}
+            due={formatDue(t.deadline, t.deadlineTime)}
+            yesBy={formatInstant(answerBy(cal, t.assigneeId, t.dateAskedAt!), TIME_ZONE)}
+            confirm={confirmDeadline}
+            request={requestDate.bind(null, t.id, false)}
+            creator={t.assignedBy.name}
+            today={today}
+            defaultDay={dayValue(t.deadline)}
+          />
+        </div>
+      ))}
+      {requests.map((t) => (
+        <div key={t.id} className="flex flex-col gap-2 border-t border-line px-5 py-3">
+          <Link href={`/ops/pipeline?task=${t.code}&month=all&scope=all`} className="text-sm font-medium text-ink hover:underline">
+            {t.title}
+          </Link>
+          <DateDecision
+            who={t.assignee.name}
+            proposed={formatDue(t.proposedDeadline, t.proposedTime)}
+            proposedShort={shortDue(t.proposedDeadline!)}
+            current={formatDue(t.deadline, t.deadlineTime)}
+            currentShort={t.deadline ? shortDue(t.deadline) : "no date"}
+            reason={t.proposedReason}
+            more={t.proposalMoreTime}
+            autoBy={formatInstant(answerBy(cal, t.assignedById, t.proposedAt!), TIME_ZONE)}
+            action={answerDateRequest.bind(null, t.id)}
+          />
+        </div>
+      ))}
+    </section>
   );
 }

@@ -4,7 +4,7 @@ import { InlineAction } from "@/components/forms";
 import { cx, LinkButton } from "@/components/ui";
 import { requirePermission } from "@/lib/auth";
 import { doneInWeek, draftedLabel, emailText, REPORT_STATUS_LABEL, SEND_LABEL } from "@/lib/client-report";
-import { loadReportTasks, recipientsOf, REPORT_INCLUDE, reportContent, weekReports } from "@/lib/client-report-data";
+import { currentWeekStart, loadReportTasks, recipientsOf, REPORT_INCLUDE, reportContent, weekReports } from "@/lib/client-report-data";
 import { db } from "@/lib/db";
 import { TIME_ZONE } from "@/lib/org";
 import { readParams, type SearchParams } from "@/lib/url";
@@ -26,6 +26,7 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
   const content = await reportContent(report, now, tasks);
   const weekStart = report.weekStart.toISOString().slice(0, 10);
   const draft = report.status === "DRAFT";
+  const expired = draft && weekStart < currentWeekStart(now);
 
   // Position among this week's reports, and the next one still waiting.
   const { rows } = await weekReports(now);
@@ -58,7 +59,7 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
             {report.client.name} · weekly report · {content.week}
           </h1>
           <p className="mt-1 text-[13px] text-muted">
-            Report {pos + 1} of {sameWeek.length} · drafted {draftedLabel(weekStart)} · <span className={cx("font-semibold", tone)}>{REPORT_STATUS_LABEL[report.status]}</span>
+            Report {pos + 1} of {sameWeek.length} · drafted {draftedLabel(weekStart)} · <span className={cx("font-semibold", expired ? "text-muted" : tone)}>{expired ? "Expired" : REPORT_STATUS_LABEL[report.status]}</span>
           </p>
         </div>
 
@@ -138,6 +139,7 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
             {draft ? (
               <ReportApprovalForm
                 action={saveReport.bind(null, id)}
+                blocked={expired ? "This draft is from an earlier week and has expired. It can't be sent." : report.client.contacts.length === 0 ? "Add a contact on the client to approve this report." : null}
                 summary={content.summary}
                 view={view}
                 sendLabel={SEND_LABEL}

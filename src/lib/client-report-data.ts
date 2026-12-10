@@ -38,7 +38,7 @@ export async function loadReportTasks(clientId: string): Promise<ReportTask[]> {
 /** Clients that get a report this week: reports not paused and an active project of their own or shared. */
 export async function reportingClients() {
   return db.client.findMany({
-    where: { reportsPaused: false, OR: [{ projects: { some: { status: "ACTIVE" } } }, { sharedProjects: { some: { project: { status: "ACTIVE" } } } }] },
+    where: { reportsPaused: false, archivedAt: null, OR: [{ projects: { some: { status: "ACTIVE" } } }, { sharedProjects: { some: { project: { status: "ACTIVE" } } } }] },
     orderBy: { name: "asc" },
     select: { id: true },
   });

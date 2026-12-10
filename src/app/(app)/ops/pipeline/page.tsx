@@ -36,11 +36,9 @@ import {
   PIPELINE_STATUSES,
   PRIORITIES,
   pipelineSummary,
-  SLA_LABEL,
   taskMonth,
   type DueTone,
   type Priority,
-  type Sla,
   isOverdue,
 } from "@/lib/ops-metrics";
 import {
@@ -63,6 +61,12 @@ import {
   type TaskStatus,
 } from "@/lib/tasks";
 import { readParams, withParams, type SearchParams } from "@/lib/url";
+import { answerBy, canAskMoreTime, dateState, dayValue, formatDue, formatInstant, shortDue } from "@/lib/deadline-agreement";
+import { canDecideDate } from "@/lib/deadline-workflow";
+import { loadWorkCalendar } from "@/lib/work-calendar";
+import { DateDecision, DateQuestion, DateRequestForm, DateStrip, TaskMenu, type MenuItem } from "./deadline-forms";
+import { BriefEditor, CancelTaskForm, DeleteTaskConfirm, EditTaskForm } from "./task-admin-forms";
+import { canCancelTask, canDeleteTask, canEditBrief, canEditTask, canRestoreTask, RESTORE_DAYS } from "@/lib/task-admin";
 import { createTask } from "../../my-tasks/actions";
 import { TaskForm } from "../../my-tasks/task-forms";
 import { getPriorityLabels } from "@/lib/priority-labels";
@@ -70,17 +74,22 @@ import {
   addComment,
   blockTask,
   decideReview,
+  markDoneWithLink,
   moveTask,
-  setDeadlineTime,
-  setFirstSubmission,
+  answerDateRequest,
+  cancelTask,
+  confirmDeadline,
+  deleteTaskForever,
+  editTask,
+  restoreTask,
+  updateBrief,
+  requestDate,
   setPreviewLink,
-  setAssignee,
   setPriority,
   setReviewer,
   setTaskDates,
   submitForReview,
   updateBlocker,
-  updateNotes,
 } from "./actions";
 import {
   AutoSubmitDate,
@@ -88,8 +97,8 @@ import {
   BlockerForm,
   CommentForm,
   CopyLinkButton,
+  FinalLinkForm,
   FilterForm,
-  NotesForm,
   PreviewLinkCell,
   ReviewDecisionForm,
   SubmitRoundForm,
@@ -109,6 +118,7 @@ const STATUS_PILL: Record<TaskStatus, string> = {
   ON_HOLD: "bg-bad-tint text-bad",
   COMPLETED: "bg-good-tint text-good",
   DECLINED: "bg-sunken text-muted",
+  CANCELLED: "bg-sunken text-muted line-through",
 };
 const PRIORITY_PILL: Record<Priority, string> = {
   URGENT: "bg-bad text-on-dark",
@@ -132,20 +142,11 @@ const DUE_DOT: Record<DueTone, string> = {
   grey: "bg-subtle",
   green: "bg-good",
 };
-const SLA_PILL: Partial<Record<Sla, string>> = {
-  ON_TIME: "bg-good-tint text-good",
-  OVERDUE: "bg-bad-tint text-bad",
-  LATE: "bg-warn-tint text-warn",
-};
-const SHEET_SLA_LABEL: Record<Sla, string> = {
-  ...SLA_LABEL,
-  ON_TIME: "On Time",
-  LATE: "Late Completion",
-};
 const ACTION_LABEL: Record<TaskAction, string> = {
   start: "Start",
   deny: "Decline",
-  hold: "Block",
+  hold: "Mark blocked",
+  unblock: "Unblock",
   resume: "Resume",
   complete: "Submit for review",
   approve: "Approve",
@@ -154,7 +155,7 @@ const ACTION_LABEL: Record<TaskAction, string> = {
   client_review: "Send to client review",
   done: "Mark as done",
 };
-/** Where the panel offers the Assignee dropdown (same rule as setAssignee). */
+/** Statuses in which Edit task can hand the task to someone else (same rule as setAssignee). */
 const REASSIGNABLE_IN_PANEL: TaskStatus[] = ["PIPELINE", "IN_PROGRESS", "ON_HOLD", "REJECTED", "DECLINED"];
 const selectClass =
   "h-9 rounded-[10px] border border-line bg-field px-2.5 text-[13px] text-ink outline-none hover:border-ink focus:border-ink";
@@ -188,6 +189,7 @@ function StatusSelect({
   actions,
   panelHref,
   blockHref,
+  doneHref,
 }: {
   id: string;
   code: string;
@@ -195,6 +197,7 @@ function StatusSelect({
   actions: TaskAction[];
   panelHref: string;
   blockHref: string;
+  doneHref: string;
 }) {
   if (!actions.length)
     return (
@@ -209,6 +212,8 @@ function StatusSelect({
   // Submitting needs the preview link; requesting changes needs feedback: both are filled in on the panel.
   if (actions.includes("complete")) links.complete = panelHref;
   if (actions.includes("reject")) links.reject = panelHref;
+  // Mark as done from Revisions asks for the final link first.
+  if (status === "REJECTED" && actions.includes("done")) links.done = doneHref;
   return (
     <AutoSubmitSelect
       key={status} // fresh dropdown once the move lands
@@ -231,39 +236,6 @@ function StatusSelect({
 }
 
 // Half-hour time slots, or blank.
-const TIME_OPTIONS = [
-  { value: "", label: "—" },
-  ...TIME_SLOTS.map((s) => ({ value: s, label: formatTimeSlot(s) })),
-];
-const TIME_TONES = Object.fromEntries(
-  TIME_OPTIONS.map((o) => [o.value, "bg-sunken text-ink"]),
-);
-
-function TimeSelect({
-  action,
-  id,
-  name,
-  value,
-  label,
-}: {
-  action: (formData: FormData) => Promise<void>;
-  id: string;
-  name: string;
-  value: string | null;
-  label: string;
-}) {
-  return (
-    <AutoSubmitSelect
-      action={action}
-      hidden={{ id }}
-      name={name}
-      value={value ?? ""}
-      label={label}
-      options={TIME_OPTIONS}
-      tones={TIME_TONES}
-    />
-  );
-}
 
 /** A summary figure above the list; with `href` it also filters the list. */
 function SummaryCard({
@@ -317,6 +289,7 @@ const shortDay = (d: Date) =>
   d.toLocaleDateString("en-GB", {
     day: "numeric",
     month: "short",
+    year: "numeric",
     timeZone: "UTC",
   });
 
@@ -341,6 +314,7 @@ export default async function TasksPage({
       include: taskInclude,
     }),
     db.client.findMany({
+      where: { archivedAt: null },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),
@@ -773,7 +747,6 @@ export default async function TasksPage({
                     <th className={th}>Priority</th>
                     <th className={th}>Due</th>
                     <th className={th}>Preview</th>
-                    <th className={th}>Delivery</th>
                     <th className={th}>
                       <span className="sr-only">Open</span>
                     </th>
@@ -826,9 +799,6 @@ export default async function TasksPage({
                                 title={`${t.project.name} · ${t.project.client.name}`}
                               >
                                 {t.code} · {t.project.name}
-                                {t.notes && (
-                                  <span title={t.notes}> · note</span>
-                                )}
                               </div>
                             </div>
                           </div>
@@ -851,6 +821,7 @@ export default async function TasksPage({
                               task: t.code,
                               block: "1",
                             })}
+                            doneHref={href({ ...base, task: t.code, form: "done" })}
                           />
                         </td>
                         <td className={td}>
@@ -876,14 +847,21 @@ export default async function TasksPage({
                           )}
                         </td>
                         <td className={cx(td, "whitespace-nowrap")}>
-                          <div
-                            className={cx(
-                              "text-xs font-semibold",
-                              DUE_TEXT[due.tone],
-                            )}
-                          >
-                            {due.label}
-                          </div>
+                          {/* Due and Delivery are one cell (live test, Dec 2026): submitted work says how it landed. */}
+                          {t.status !== "COMPLETED" && (sla === "ON_TIME" || sla === "LATE") ? (
+                            <div className={cx("text-xs font-semibold", sla === "ON_TIME" ? DUE_TEXT.green : DUE_TEXT.red)}>
+                              {sla === "ON_TIME" ? "Submitted on time" : "Submitted late"}
+                            </div>
+                          ) : (
+                            <div
+                              className={cx(
+                                "text-xs font-semibold",
+                                DUE_TEXT[due.tone],
+                              )}
+                            >
+                              {due.label}
+                            </div>
+                          )}
                           {t.deadline && (
                             <div className="mt-0.5 text-xs text-muted">
                               {shortDay(t.deadline)}
@@ -902,17 +880,6 @@ export default async function TasksPage({
                             }
                             taskLabel={`${t.code} · ${t.title}`}
                           />
-                        </td>
-                        <td className={cx(td, "whitespace-nowrap")}>
-                          {SLA_PILL[sla] ? (
-                            <span className={cx(pill, SLA_PILL[sla])}>
-                              {SHEET_SLA_LABEL[sla]}
-                            </span>
-                          ) : (
-                            <span className="text-xs text-muted">
-                              {SHEET_SLA_LABEL[sla]}
-                            </span>
-                          )}
                         </td>
                         <td className={cx(td, "w-10 pr-4 pl-0 text-right")}>
                           <Link
@@ -946,6 +913,7 @@ export default async function TasksPage({
           user={user}
           taskKey={params.task}
           blockMode={params.block === "1"}
+          formMode={params.form}
           closeHref={href(base)}
           panelHref={(o) => href({ ...base, task: params.task, ...o })}
           people={people}
@@ -1019,6 +987,7 @@ async function TaskPanel({
   user,
   taskKey,
   blockMode,
+  formMode,
   closeHref,
   panelHref,
   people,
@@ -1027,6 +996,7 @@ async function TaskPanel({
   user: CurrentUser;
   taskKey: string;
   blockMode: boolean;
+  formMode?: string;
   closeHref: string;
   panelHref: (o: Record<string, string | undefined>) => string;
   people: { id: string; name: string }[];
@@ -1052,10 +1022,39 @@ async function TaskPanel({
   });
   if (!t) return null;
   const now = new Date();
-  const [r, detail] = await Promise.all([
+  const [r, detail, cal, decider, lastBrief] = await Promise.all([
     taskRights(user, t),
     loadTaskDetail(t, now),
+    loadWorkCalendar(),
+    canDecideDate(user, t),
+    db.taskEvent.findFirst({ where: { taskId: t.id, kind: "BRIEF" }, orderBy: { createdAt: "desc" }, include: { user: { select: { name: true } } } }),
   ]);
+  // Deadline agreement (live test, Dec 2026): the question, a waiting request, and Ask for more time.
+  const ask = dateState(t);
+  const dueFull = formatDue(t.deadline, t.deadlineTime);
+  const today = dayIn(now, TIME_ZONE);
+  const asking = ask === "ask" && r.isAssignee;
+  const deciding = ask === "requested" && decider;
+  const moreTime = r.isAssignee && !r.isAssigner && canAskMoreTime(t, now, TIME_ZONE);
+  const askingMore = moreTime && formMode === "more";
+  const menu: MenuItem[] = [];
+  if (moreTime) menu.push({ label: "Ask for more time", note: `${t.assignedBy.name} answers once, before the deadline`, href: panelHref({ form: "more" }) });
+  // Edit, delete and cancel (live test, Dec 2026).
+  const admin = { isAssigner: r.isAssigner, isAdmin: r.isAdmin };
+  const rounds = detail.rounds.length;
+  const editable = canEditTask(t.status, admin);
+  const deletable = canDeleteTask(t.status, rounds, admin);
+  const cancellable = canCancelTask(t.status, rounds, admin);
+  if (editable) menu.push({ label: "Edit task", note: "Deadline and assignee · logged in Activity", href: panelHref({ form: "edit" }) });
+  if (deletable) menu.push({ label: "Delete task", note: "Nothing has been submitted yet", href: panelHref({ form: "delete" }), danger: true });
+  else if (cancellable) menu.push({ label: "Cancel task", note: `Needs a reason · can be restored for ${RESTORE_DAYS} days`, href: panelHref({ form: "cancel" }), danger: true });
+  const others = [t.assignee.name, t.assignedBy.name, t.reviewer?.name].filter((n, i, a): n is string => !!n && n !== user.name && a.indexOf(n) === i);
+  const sees = (one: string, many: string) => (others.length ? `${others.join(" and ")}${others.length > 1 ? many : one}` : "");
+  const dueNotes: string[] = [];
+  if (ask === "ask" && !r.isAssignee) dueNotes.push(`Waiting for ${t.assignee.name} to confirm`);
+  if (ask === "requested" && r.isAssignee) dueNotes.push(`You asked for ${shortDue(t.proposedDeadline!)} · waiting for ${t.assignedBy.name}`);
+  if (ask === "requested" && !r.isAssignee && !decider) dueNotes.push(`${t.assignee.name} asked for ${shortDue(t.proposedDeadline!)} · waiting for ${t.assignedBy.name}`);
+  if (t.extensionCount) dueNotes.push(t.extensionCount === 1 ? "1 extension request" : `${t.extensionCount} extension requests`);
   const actions = allowedActions(t.status, r);
   const due = dueText(
     { ...t, blockerName: t.blockerType?.name },
@@ -1063,9 +1062,7 @@ async function TaskPanel({
     TIME_ZONE,
   );
   const canEditBlocker =
-    t.status === "ON_HOLD" && (r.isAssignee || r.isAssigner);
-  const canEditNotes = r.isAssignee || r.isAssigner || r.isReviewer;
-  const canCommit = r.isAssignee || r.isAssigner;
+    t.status === "ON_HOLD" && (r.isAssignee || r.isAssigner || r.isReviewer || r.isAdmin);
   const blocking = blockMode && actions.includes("hold");
   const canSubmit = actions.includes("complete");
   const canDecide = actions.includes("approve");
@@ -1113,6 +1110,7 @@ async function TaskPanel({
             </h2>
           </div>
           <div className="flex shrink-0 gap-1.5">
+            <TaskMenu items={menu} />
             <CopyLinkButton path={`/ops/pipeline?task=${t.code}`} />
             <Link
               href={closeHref}
@@ -1135,6 +1133,7 @@ async function TaskPanel({
               actions={actions}
               panelHref={panelHref({})}
               blockHref={panelHref({ block: "1" })}
+              doneHref={panelHref({ form: "done" })}
             />,
           )}
           {fact(
@@ -1158,25 +1157,7 @@ async function TaskPanel({
               </span>
             ),
           )}
-          {fact(
-            "Assignee",
-            r.isAssigner && REASSIGNABLE_IN_PANEL.includes(t.status) ? (
-              <AutoSubmitSelect
-                action={setAssignee}
-                hidden={{ id: t.id }}
-                name="assigneeId"
-                value={t.assigneeId}
-                label="Assignee"
-                className="w-full"
-                options={[
-                  ...(people.some((p) => p.id === t.assigneeId) ? [] : [{ value: t.assigneeId, label: t.assignee.name }]),
-                  ...people.filter((p) => p.id !== t.reviewerId || p.id === t.assigneeId).map((p) => ({ value: p.id, label: p.name })),
-                ]}
-              />
-            ) : (
-              t.assignee.name
-            ),
-          )}
+          {fact("Assignee", t.assignee.name)}
           {fact(
             "Reviewer",
             r.isAssigner ? (
@@ -1201,7 +1182,7 @@ async function TaskPanel({
           {fact(
             "Due",
             <span className="flex flex-wrap items-center gap-2">
-              {t.deadline ? shortDay(t.deadline) : "No due date"}
+              {t.deadline ? dueFull : "No due date"}
               {t.deadline && (
                 <span
                   className={cx(
@@ -1210,6 +1191,11 @@ async function TaskPanel({
                   )}
                 >
                   {due.label}
+                </span>
+              )}
+              {dueNotes.length > 0 && (
+                <span className="w-full text-xs text-muted">
+                  {dueNotes.join(" · ")}
                 </span>
               )}
             </span>,
@@ -1221,17 +1207,118 @@ async function TaskPanel({
           )}
         </dl>
 
-        {t.description && (
-          <p className="border-t border-line-soft px-5 py-4 text-sm whitespace-pre-line text-ink">
-            {t.description}
-          </p>
+        {asking && (
+          <DateStrip>
+            <DateQuestion
+              id={t.id}
+              due={dueFull}
+              yesBy={formatInstant(answerBy(cal, t.assigneeId, t.dateAskedAt!), TIME_ZONE)}
+              confirm={confirmDeadline}
+              request={requestDate.bind(null, t.id, false)}
+              creator={t.assignedBy.name}
+              today={today}
+              defaultDay={dayValue(t.deadline)}
+            />
+          </DateStrip>
+        )}
+        {deciding && (
+          <DateStrip>
+            <DateDecision
+              who={t.assignee.name}
+              proposed={formatDue(t.proposedDeadline, t.proposedTime)}
+              proposedShort={shortDue(t.proposedDeadline!)}
+              current={dueFull}
+              currentShort={t.deadline ? shortDue(t.deadline) : "no date"}
+              reason={t.proposedReason}
+              more={t.proposalMoreTime}
+              autoBy={formatInstant(answerBy(cal, t.assignedById, t.proposedAt!), TIME_ZONE)}
+              action={answerDateRequest.bind(null, t.id)}
+            />
+          </DateStrip>
+        )}
+        {askingMore && (
+          <DateStrip>
+            <DateRequestForm
+              title="Ask for more time"
+              action={requestDate.bind(null, t.id, true)}
+              creator={t.assignedBy.name}
+              today={today}
+              defaultDay={dayValue(t.deadline)}
+            />
+            <Link href={panelHref({})} scroll={false} className="mt-2 inline-block text-xs text-muted underline underline-offset-2">
+              Cancel
+            </Link>
+          </DateStrip>
         )}
 
-        {blocking ? (
+        {formMode === "edit" && editable && (
+          <DateStrip>
+            <EditTaskForm
+              action={editTask.bind(null, t.id)}
+              closeHref={panelHref({})}
+              day={dayValue(t.deadline)}
+              time={t.deadlineTime ?? "18:00"}
+              today={today}
+              assigneeId={t.assigneeId}
+              people={[...(people.some((p) => p.id === t.assigneeId) ? [] : [{ id: t.assigneeId, name: t.assignee.name }]), ...people.filter((p) => p.id !== t.reviewerId || p.id === t.assigneeId)]}
+              backlog={t.status === "PIPELINE"}
+              assignee={t.assignee.name}
+              canReassign={REASSIGNABLE_IN_PANEL.includes(t.status)}
+            />
+          </DateStrip>
+        )}
+        {formMode === "delete" && deletable && (
+          <DateStrip>
+            <DeleteTaskConfirm id={t.id} action={deleteTaskForever} closeHref={panelHref({})} listHref={closeHref} told={t.assigneeId === user.id ? "" : `${t.assignee.name} won't see it again`} />
+          </DateStrip>
+        )}
+        {formMode === "cancel" && cancellable && (
+          <DateStrip>
+            <CancelTaskForm action={cancelTask.bind(null, t.id)} closeHref={panelHref({})} whoSees={sees(" sees it", " see it") || "shown in Activity"} />
+          </DateStrip>
+        )}
+        {t.status === "CANCELLED" && (
+          <DateStrip>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <p className="flex-1 text-sm text-ink">
+                <b className="font-semibold">Cancelled</b>
+                {t.cancelReason ? `: “${t.cancelReason}”` : ""}. It counts nowhere.
+              </p>
+              {canRestoreTask(t, now, admin) && (
+                <InlineAction action={restoreTask} hidden={{ id: t.id }}>
+                  Restore
+                </InlineAction>
+              )}
+            </div>
+          </DateStrip>
+        )}
+
+        <section className="border-t border-line-soft px-5 py-4">
+          <BriefEditor
+            brief={t.description ?? ""}
+            canEdit={canEditBrief(t.status, admin)}
+            action={updateBrief.bind(null, t.id)}
+            note={[
+              r.isAssignee ? "" : `${t.assignee.name} is told and can see the old version.`,
+              rounds > 0 ? "Work was already submitted on the old brief, so if this adds work, agree a new deadline too." : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            updated={lastBrief ? `Brief updated by ${lastBrief.user.name} · ${formatInstant(lastBrief.createdAt, TIME_ZONE)}` : null}
+            before={lastBrief ? lastBrief.note || null : null}
+          />
+        </section>
+
+        {formMode === "done" && t.status === "REJECTED" && actions.includes("done") ? (
+          <PanelSection tint>
+            <FinalLinkForm action={markDoneWithLink.bind(null, t.id)} cancelHref={panelHref({})} />
+          </PanelSection>
+        ) : blocking ? (
           <PanelSection title="Block this task" tint>
             <BlockerForm
               action={blockTask.bind(null, t.id)}
               blockerTypes={blockerTypes}
+              allowNew={can(user, "people.manage")}
               submitLabel="Block task"
             />
           </PanelSection>
@@ -1287,10 +1374,10 @@ async function TaskPanel({
         {otherActions.length > 0 && !blocking && (
           <div className="flex flex-wrap gap-1.5 border-t border-line-soft px-5 py-4">
             {otherActions.map((a) =>
-              a === "hold" ? (
+              a === "hold" || (a === "done" && t.status === "REJECTED") ? (
                 <LinkButton
                   key={a}
-                  href={panelHref({ block: "1" })}
+                  href={a === "hold" ? panelHref({ block: "1" }) : panelHref({ form: "done" })}
                   variant="secondary"
                   size="sm"
                   scroll={false}
@@ -1320,6 +1407,7 @@ async function TaskPanel({
                 key={t.blockerTypeId} // remount after a save so the select shows the saved (possibly new) reason
                 action={updateBlocker.bind(null, t.id)}
                 blockerTypes={blockerTypes}
+                allowNew={can(user, "people.manage")}
                 initial={{
                   blockerTypeId: t.blockerTypeId,
                   blockerNote: t.blockerNote,
@@ -1370,82 +1458,25 @@ async function TaskPanel({
               ) : (
                 formatDayIn(t.assignedDate, TIME_ZONE)
               ),
+              // The time it was assigned, too (live test, Dec 2026).
+              // A date changed by hand is stored at midday UTC and has no real time.
+              t.assignedDate.toISOString().endsWith("T12:00:00.000Z") ? undefined : <span className="text-muted">{formatInstant(t.assignedDate, TIME_ZONE).split(", ")[1]}</span>,
             )}
-            {scheduleRow(
-              "Deadline",
-              r.isAssigner ? (
-                <AutoSubmitDate
-                  action={setTaskDates}
-                  hidden={{ id: t.id }}
-                  name="deadline"
-                  value={t.deadline ? dateDay(t.deadline) : ""}
-                  label="Deadline date"
-                />
-              ) : (
-                formatDate(t.deadline)
-              ),
-              r.isAssigner ? (
-                <TimeSelect
-                  action={setDeadlineTime}
-                  id={t.id}
-                  name="deadlineTime"
-                  value={t.deadlineTime}
-                  label="Deadline time"
-                />
-              ) : (
-                formatTimeSlot(t.deadlineTime)
-              ),
-            )}
+            {scheduleRow("Deadline", dueFull)}
             {scheduleRow(
               "1st submission",
-              canCommit ? (
-                <AutoSubmitDate
-                  action={setFirstSubmission}
-                  hidden={{ id: t.id }}
-                  name="firstSubmittedDate"
-                  value={
-                    t.firstSubmittedDate ? dateDay(t.firstSubmittedDate) : ""
-                  }
-                  label="1st submission date"
-                />
-              ) : (
-                formatDate(t.firstSubmittedDate)
-              ),
-              canCommit ? (
-                <TimeSelect
-                  action={setFirstSubmission}
-                  id={t.id}
-                  name="firstSubmittedTime"
-                  value={t.firstSubmittedTime}
-                  label="1st submission time"
-                />
-              ) : (
-                formatTimeSlot(t.firstSubmittedTime)
-              ),
+              formatDate(t.firstSubmittedDate),
+              <span className="text-muted">{formatTimeSlot(t.firstSubmittedTime)}</span>,
             )}
           </div>
         </PanelSection>
 
-        <PanelSection>
-          {canEditNotes ? (
-            <NotesForm
-              key={t.notes ?? ""}
-              action={updateNotes.bind(null, t.id)}
-              notes={t.notes}
-            />
-          ) : (
-            <dl>
-              {fact(
-                "Notes / Remarks",
-                t.notes ? (
-                  <span className="whitespace-pre-line">{t.notes}</span>
-                ) : (
-                  "—"
-                ),
-              )}
-            </dl>
-          )}
-        </PanelSection>
+        {/* Notes / Remarks were removed (live test, Dec 2026): comments and the brief cover it. Older notes stay readable. */}
+        {t.notes && (
+          <PanelSection>
+            <dl>{fact("Earlier notes", <span className="whitespace-pre-line">{t.notes}</span>)}</dl>
+          </PanelSection>
+        )}
 
         <PanelSection title="Details">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
@@ -1462,15 +1493,9 @@ async function TaskPanel({
         </PanelSection>
 
         <PanelSection title="Activity">
-          <ActivityFeed items={detail.activity} />
-          <CommentForm action={addComment.bind(null, t.id)} />
+          <ActivityFeed items={detail.activity} people={people.map((p) => p.name)} />
+          <CommentForm action={addComment.bind(null, t.id)} people={people.filter((p) => p.id !== user.id).map((p) => p.name)} />
         </PanelSection>
-
-        <div className="border-t border-line-soft px-5 py-5">
-          <LinkButton href={`/my-tasks/${t.id}`} variant="secondary" size="sm">
-            Open full task (timer, time log, edit)
-          </LinkButton>
-        </div>
       </aside>
     </div>
   );

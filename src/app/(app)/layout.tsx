@@ -3,6 +3,7 @@ import { Sidebar } from "@/components/sidebar";
 import { can, requireUser } from "@/lib/auth";
 import { reportsToApprove } from "@/lib/client-report-data";
 import { db } from "@/lib/db";
+import { settleDeadlines } from "@/lib/deadline-workflow";
 import { pipelineOnly } from "@/lib/deploy";
 import { unreadCount } from "@/lib/inbox";
 import { NAV, PIPELINE_ONLY_NAV, visibleNav } from "@/lib/nav";
@@ -14,10 +15,12 @@ import { logout } from "../login/actions";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
   const clients = can(user, "clients.manage");
+  // Deadline questions and date requests left unanswered for a working day settle here, before anything is shown.
+  await settleDeadlines().catch((err) => console.error("settleDeadlines failed", err));
   const [org, openTasks, reports, unread] = await Promise.all([
     getOrgSettings(),
     // The Tasks count: my open work.
-    db.task.count({ where: { assigneeId: user.id, status: { notIn: ["COMPLETED", "DECLINED"] } } }),
+    db.task.count({ where: { assigneeId: user.id, status: { notIn: ["COMPLETED", "DECLINED", "CANCELLED"] } } }),
     clients ? reportsToApprove() : Promise.resolve(0),
     unreadCount(user),
   ]);

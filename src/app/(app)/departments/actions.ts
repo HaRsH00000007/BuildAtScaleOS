@@ -34,7 +34,7 @@ export async function addDepartment(formData: FormData) {
 
 export async function deleteDepartment(formData: FormData) {
   await assertPermission("people.manage");
-  // Members keep working without a department; the department's task types are removed from tasks.
+  // Members keep working without a department; its task types stay in the flat list.
   await save(() => db.department.delete({ where: { id: String(formData.get("id")) } }));
 }
 
@@ -42,7 +42,10 @@ export async function addTaskType(formData: FormData) {
   await assertPermission("people.manage");
   const name = readName(formData);
   if (!name) redirect("/settings?tab=lists&error=name");
-  await save(() => db.taskType.create({ data: { name, departmentId: String(formData.get("departmentId")) } }));
+  // One flat list: no department, and no second type with the same name in any case.
+  const all = await db.taskType.findMany({ select: { name: true } });
+  if (all.some((t) => t.name.toLowerCase() === name!.toLowerCase())) redirect("/settings?tab=lists&error=duplicate");
+  await save(() => db.taskType.create({ data: { name: name! } }));
 }
 
 export async function deleteTaskType(formData: FormData) {
