@@ -72,9 +72,10 @@ model User {
 
   // Profile and notifications (Settings › Profile). `phone` doubles as the WhatsApp number. Stored now; reminders are
   // sent once the WhatsApp and Google Calendar integrations are connected.
-  morningSummary NotifyChannel @default(OFF)
-  notifyMe       Boolean       @default(true)
-  calendarSync   Boolean       @default(false)
+  morningSummary NotifyChannel       @default(OFF)
+  notifyMe       Boolean             @default(true)
+  calendarSync   Boolean             @default(false)
+  attendance     AttendanceSession[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -652,4 +653,20 @@ model ClientReport {
   updatedAt       DateTime           @updatedAt
 
   @@unique([clientId, weekStart])
+}
+
+/// Attendance (team request, Dec 2026): one row per clock-in, closed by the clock-out. A day can have several (breaks).
+/// `day` is the shift's day in the org's time zone: an overnight shift's clock-out after midnight still belongs to it.
+model AttendanceSession {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  day        DateTime  @db.Date
+  inAt       DateTime
+  outAt      DateTime?
+  autoClosed Boolean   @default(false) // they forgot to clock out: closed at the end of their working day
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, day])
+  @@index([day])
 }

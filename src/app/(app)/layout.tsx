@@ -1,4 +1,7 @@
+import { AttendanceBar } from "@/components/attendance-bar";
 import { MobileTabBar, MobileTopBar } from "@/components/mobile-nav";
+import { closeForgottenSessions, todayFor } from "@/lib/attendance-data";
+import { loadWorkCalendar } from "@/lib/work-calendar";
 import { Sidebar } from "@/components/sidebar";
 import { can, requireUser } from "@/lib/auth";
 import { reportsToApprove } from "@/lib/client-report-data";
@@ -17,6 +20,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const clients = can(user, "clients.manage");
   // Deadline questions and date requests left unanswered for a working day settle here, before anything is shown.
   await settleDeadlines().catch((err) => console.error("settleDeadlines failed", err));
+  // Attendance: forgotten clock-outs close at the end of that working day, then today's state for the bar.
+  const now = new Date();
+  const cal = await loadWorkCalendar();
+  await closeForgottenSessions(cal, now).catch((err) => console.error("closeForgottenSessions failed", err));
+  const today = await todayFor(cal, user.id, now);
   const [org, openTasks, reports, unread] = await Promise.all([
     getOrgSettings(),
     // The Tasks count: my open work.
@@ -35,7 +43,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <MobileTopBar unread={unread} initial={user.name.charAt(0).toUpperCase()} />
-        <main className="relative min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-5 pb-28 md:px-8 md:py-7 print:overflow-visible">{children}</main>
+        <main className="relative min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-5 pb-28 md:px-8 md:py-7 print:overflow-visible">
+          <AttendanceBar today={today} now={now} />
+          {children}
+        </main>
       </div>
       <MobileTabBar clients={clients} />
     </div>

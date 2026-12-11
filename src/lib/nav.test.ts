@@ -5,7 +5,7 @@ import { visibleNav } from "./nav";
 describe("visibleNav", () => {
   it("shows an employee the shared Ops screens without admin or manager screens", () => {
     const labels = visibleNav(DEFAULT_ROLES.Employee!.permissions).map((i) => i.label);
-    expect(labels).toEqual(["Home", "Projects", "Tasks", "My performance", "Settings"]);
+    expect(labels).toEqual(["Home", "Projects", "Tasks", "My performance", "Attendance", "Settings"]);
   });
   it("moves a section heading to the first visible item", () => {
     const items = visibleNav(DEFAULT_ROLES.Employee!.permissions);
@@ -15,15 +15,15 @@ describe("visibleNav", () => {
   });
   it("gives Management every item with both headings", () => {
     const items = visibleNav(DEFAULT_ROLES.Management!.permissions);
-    expect(items).toHaveLength(10);
+    expect(items).toHaveLength(11);
     expect(items.filter((i) => i.section).map((i) => i.section)).toEqual(["Work", "Admin"]);
   });
 });
 
 describe("pipeline-only sidebar (UI handoff)", () => {
-  it("shows everyone Home, Tasks, Clients & Projects (their own projects), My performance and Settings", async () => {
+  it("shows everyone Home, Tasks, Clients & Projects (their own projects), My performance, Attendance and Settings", async () => {
     const { PIPELINE_ONLY_NAV } = await import("./nav");
-    expect(visibleNav(DEFAULT_ROLES.Employee!.permissions, PIPELINE_ONLY_NAV).map((i) => i.label)).toEqual(["Home", "Tasks", "Clients & Projects", "My performance", "Settings"]);
-    expect(visibleNav(DEFAULT_ROLES.Management!.permissions, PIPELINE_ONLY_NAV).map((i) => i.label)).toEqual(["Home", "Tasks", "Clients & Projects", "My performance", "Settings"]);
+    expect(visibleNav(DEFAULT_ROLES.Employee!.permissions, PIPELINE_ONLY_NAV).map((i) => i.label)).toEqual(["Home", "Tasks", "Clients & Projects", "My performance", "Attendance", "Settings"]);
+    expect(visibleNav(DEFAULT_ROLES.Management!.permissions, PIPELINE_ONLY_NAV).map((i) => i.label)).toEqual(["Home", "Tasks", "Clients & Projects", "My performance", "Attendance", "Settings"]);
   });
 });
