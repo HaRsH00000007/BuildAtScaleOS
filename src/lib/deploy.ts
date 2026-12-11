@@ -28,5 +28,5 @@ const ADMIN_PAGES = ["/projects", "/people", "/departments", "/clients", "/setti
  * single task, Time off and hours, the admin pages, sign-in and the no-access page. */
 export function isPipelineOnlyPath(pathname: string): boolean {
   const within = (page: string) => pathname === page || pathname.startsWith(`${page}/`);
-  return within(PIPELINE_HOME) || within(PIPELINE) || within("/performance") || within("/inbox") || within("/leave") || TASK_PAGE.test(pathname) || ADMIN_PAGES.some(within) || pathname === "/login" || pathname === "/forbidden";
+  return within(PIPELINE_HOME) || within(PIPELINE) || within("/performance") || within("/inbox") || within("/leave") || within("/attendance") || TASK_PAGE.test(pathname) || ADMIN_PAGES.some(within) || pathname === "/login" || pathname === "/forbidden";
 }

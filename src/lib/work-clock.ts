@@ -126,6 +126,25 @@ function dayWindows(cal: WorkCalendar, userId: string | null, day: string, h: Da
   return off.half === "AM" ? [{ start: mid, end: h.end }] : [{ start: h.start, end: mid }];
 }
 
+/**
+ * A person's expected shift on a day, for attendance: from the first working minute to the last, in minutes after that
+ * day's midnight (an overnight shift ends after 24 * 60). Null on days off: Sundays, holidays and full-day leave. A half
+ * day off moves the start or the end to the hours they still work.
+ */
+export function shiftOn(cal: WorkCalendar, userId: string | null, day: string): DayHours | null {
+  if (!isWorkingDay(cal, day)) return null;
+  const h = hoursOn(cal, userId, day);
+  if (isOvernight(h)) return leaveOn(cal, userId, day) ? null : { start: h.start, end: h.end + 24 * 60 };
+  const w = dayWindows(cal, userId, day, h);
+  return w.length ? { start: w[0]!.start, end: w[w.length - 1]!.end } : null;
+}
+
+/** Minutes after a day's midnight (org time zone) as an instant. Minutes past 24 * 60 land on the next day. */
+export const wallTime = (day: string, minutes: number, timeZone: string) => new Date(wallMs(day, minutes, timeZone));
+
+/** The calendar day (YYYY-MM-DD) an instant falls on in the time zone. */
+export const calendarDay = (d: Date, timeZone: string) => dayOf(d, timeZone);
+
 /** Working hours between two instants on a person's clock (null = the org's standard clock). */
 export function workingHours(cal: WorkCalendar, userId: string | null, a: Date, b: Date): number {
   const from = a.getTime();
