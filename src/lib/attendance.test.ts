@@ -44,7 +44,26 @@ describe("attendance", () => {
     expect(day).toMatchObject({ state: "out", lateMinutes: 25, earlyMinutes: 30, workedMinutes: 425, missed: false });
     const onTime = summarizeDay("2026-12-08", shift, [{ inAt: ist("2026-12-08", "10:08"), outAt: ist("2026-12-08", "18:05") }], ist("2026-12-08", "20:00"));
     expect(onTime).toMatchObject({ lateMinutes: 0, earlyMinutes: 0 });
-    expect(summarizeDay("2026-12-08", shift, [], ist("2026-12-08", "18:30")).missed).toBe(true);
+    expect(summarizeDay("2026-12-08", shift, [], ist("2026-12-08", "18:30"), "2026-12-01").missed).toBe(true);
+  });
+
+  it("never counts days before attendance went live (or the person joined) as missed", () => {
+    const shift = shiftFor(cal, "u", "2026-12-08")!;
+    expect(summarizeDay("2026-12-08", shift, [], ist("2026-12-08", "18:30")).missed).toBe(false); // before 11 Dec
+    expect(summarizeDay("2026-12-08", shift, [], ist("2026-12-08", "18:30"), "2026-12-09").missed).toBe(false);
+  });
+
+  it("only counts leaving early once the working day is over, and lists every session", () => {
+    const shift = shiftFor(cal, "u", "2026-12-14")!;
+    const sessions = [
+      { inAt: ist("2026-12-14", "13:47"), outAt: ist("2026-12-14", "13:49") },
+      { inAt: ist("2026-12-14", "13:52"), outAt: ist("2026-12-14", "13:55") },
+    ];
+    const midday = summarizeDay("2026-12-14", shift, sessions, ist("2026-12-14", "14:00"));
+    expect(midday).toMatchObject({ earlyMinutes: 0, lateMinutes: 227, workedMinutes: 5 });
+    expect(midday.sessions).toHaveLength(2);
+    expect(midday.lastOut).toEqual(ist("2026-12-14", "13:55"));
+    expect(summarizeDay("2026-12-14", shift, sessions, ist("2026-12-14", "18:30")).earlyMinutes).toBe(245);
   });
 
   it("adds up a break and counts an open session to now", () => {

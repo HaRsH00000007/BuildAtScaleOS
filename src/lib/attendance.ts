@@ -4,6 +4,8 @@
 // the person's sessions and "now".
 import { addDays, calendarDay, formatClock, shiftOn, wallTime, type WorkCalendar } from "./work-clock";
 
+/** Attendance went live on this day: earlier days are never counted as missed. */
+export const ATTENDANCE_START = "2026-12-11";
 /** Minutes of slack before a start counts as late, or a finish as early. */
 export const GRACE_MINUTES = 10;
 /** The clock-in reminder shows from this many minutes before the day starts. */
@@ -43,10 +45,15 @@ export type DaySummary = {
   earlyMinutes: number; // left this many minutes before the end; 0 when not
   missed: boolean; // a working day that has ended with no clock-in
   autoClosed: boolean;
+  sessions: Session[]; // every clock-in of the day, oldest first
 };
 
-/** One person's day: what was expected and what happened. Sessions are that day's, in any order. */
-export function summarizeDay(day: string, shift: Shift | null, sessions: Session[], now: Date): DaySummary {
+/**
+ * One person's day: what was expected and what happened. Sessions are that day's, in any order. Days before
+ * `trackFrom` (attendance going live, or the person joining) are never missed. Leaving early only counts once the
+ * working day is over: a clock-out at 2 PM may just be a break.
+ */
+export function summarizeDay(day: string, shift: Shift | null, sessions: Session[], now: Date, trackFrom = ATTENDANCE_START): DaySummary {
   const list = [...sessions].sort((a, b) => a.inAt.getTime() - b.inAt.getTime());
   const open = list.find((s) => !s.outAt);
   const firstIn = list[0]?.inAt ?? null;
@@ -55,7 +62,7 @@ export function summarizeDay(day: string, shift: Shift | null, sessions: Session
   const workedMinutes = Math.round(list.reduce((sum, s) => sum + Math.max(0, (s.outAt ?? now).getTime() - s.inAt.getTime()), 0) / 60_000);
   const mins = (ms: number) => Math.max(0, Math.round(ms / 60_000));
   const late = shift && firstIn ? mins(firstIn.getTime() - shift.start.getTime()) : 0;
-  const early = shift && lastOut ? mins(shift.end.getTime() - lastOut.getTime()) : 0;
+  const early = shift && lastOut && now.getTime() >= shift.end.getTime() ? mins(shift.end.getTime() - lastOut.getTime()) : 0;
   return {
     day,
     shift,
@@ -65,8 +72,9 @@ export function summarizeDay(day: string, shift: Shift | null, sessions: Session
     workedMinutes,
     lateMinutes: late > GRACE_MINUTES ? late : 0,
     earlyMinutes: early > GRACE_MINUTES ? early : 0,
-    missed: !!shift && list.length === 0 && now.getTime() > shift.end.getTime(),
+    missed: !!shift && list.length === 0 && now.getTime() > shift.end.getTime() && day >= trackFrom,
     autoClosed: list.some((s) => s.autoClosed),
+    sessions: list,
   };
 }
 
