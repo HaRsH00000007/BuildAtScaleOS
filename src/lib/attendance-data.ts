@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "./db";
-import { attendanceDay, autoCloseAt, shiftFor, summarizeDay, type DaySummary } from "./attendance";
-import { addDays, type WorkCalendar } from "./work-clock";
+import { ATTENDANCE_START, attendanceDay, autoCloseAt, shiftFor, summarizeDay, type DaySummary } from "./attendance";
+import { addDays, calendarDay, type WorkCalendar } from "./work-clock";
 
 const asDate = (day: string) => new Date(`${day}T00:00:00Z`);
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
@@ -27,10 +27,18 @@ export async function todayFor(cal: WorkCalendar, userId: string, now = new Date
 
 /** Each day from `from` to `to` (inclusive) for the people given, oldest first. */
 export async function attendanceRange(cal: WorkCalendar, userIds: string[], from: string, to: string, now = new Date()) {
-  const rows = await db.attendanceSession.findMany({
-    where: { userId: { in: userIds }, day: { gte: asDate(from), lte: asDate(to) } },
-    select: { userId: true, day: true, inAt: true, outAt: true, autoClosed: true },
-  });
+  const [rows, users] = await Promise.all([
+    db.attendanceSession.findMany({
+      where: { userId: { in: userIds }, day: { gte: asDate(from), lte: asDate(to) } },
+      select: { userId: true, day: true, inAt: true, outAt: true, autoClosed: true },
+    }),
+    db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, createdAt: true } }),
+  ]);
+  // Missed days count from attendance going live, or from the day the person joined if later.
+  const trackFrom = new Map(users.map((u) => {
+    const joined = calendarDay(u.createdAt, cal.timeZone);
+    return [u.id, joined > ATTENDANCE_START ? joined : ATTENDANCE_START];
+  }));
   const days: string[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
   return userIds.map((userId) => ({
@@ -41,6 +49,7 @@ export async function attendanceRange(cal: WorkCalendar, userIds: string[], from
         shiftFor(cal, userId, day),
         rows.filter((r) => r.userId === userId && dayKey(r.day) === day),
         now,
+        trackFrom.get(userId),
       ),
     ),
   }));

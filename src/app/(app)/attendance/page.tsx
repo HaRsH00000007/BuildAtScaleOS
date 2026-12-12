@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Avatar, Badge, cx, PageHeader, TabLinks } from "@/components/ui";
-import { minutesLabel, shiftLabel, type DaySummary } from "@/lib/attendance";
+import { ATTENDANCE_START, minutesLabel, shiftLabel, type DaySummary } from "@/lib/attendance";
 import { attendanceRange } from "@/lib/attendance-data";
 import { can, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -33,8 +33,17 @@ function Notes({ s, cal, userId, today }: { s: DaySummary; cal: WorkCalendar; us
   if (s.autoClosed) items.push(<Badge key="a" tone="slate">No clock-out</Badge>);
   const half = leaveOn(cal, userId, s.day);
   if (s.shift && half) items.push(<span key="h" className="text-muted">Half day</span>);
-  if (s.state === "in" && s.day === today) items.push(<Badge key="i" tone="green">In now</Badge>);
   return <span className="flex flex-wrap items-center gap-1.5">{items.length ? items : <span className="text-muted">—</span>}</span>;
+}
+
+/** Every clock-in of the day, so a break and a second clock-in show (team test, Dec 2026). */
+function Sessions({ s }: { s: DaySummary }) {
+  if (s.sessions.length < 2) return null;
+  return (
+    <span className="mt-0.5 block text-xs text-muted">
+      {s.sessions.map((x) => `${time(x.inAt)} to ${x.outAt ? time(x.outAt) : "now"}`).join(" · ")}
+    </span>
+  );
 }
 
 const th = "px-3 py-2.5 text-left text-xs font-medium text-muted";
@@ -102,8 +111,11 @@ export default async function AttendancePage({ searchParams }: { searchParams: S
                       </Link>
                     </td>
                     <td className={cx(td, "text-muted")}>{s.shift ? shiftLabel(s.shift) : "—"}</td>
-                    <td className={td}>{time(s.firstIn)}</td>
-                    <td className={td}>{s.state === "in" ? "—" : time(s.lastOut)}</td>
+                    <td className={td}>
+                      {time(s.firstIn)}
+                      <Sessions s={s} />
+                    </td>
+                    <td className={td}>{s.state === "in" ? <span className="text-good">In now</span> : time(s.lastOut)}</td>
                     <td className={td}>{s.workedMinutes ? minutesLabel(s.workedMinutes) : "—"}</td>
                     <td className={td}>
                       <Notes s={s} cal={cal} userId={p.id} today={today} />
@@ -127,7 +139,8 @@ export default async function AttendancePage({ searchParams }: { searchParams: S
   const last = lastOfMonth < today ? lastOfMonth : today;
   const [{ days }] = await attendanceRange(cal, [person.id], first, last, now);
   const shown = [...days!].reverse();
-  const working = days!.filter((d) => d.shift && (d.day < today || d.state !== "not_in"));
+  // Working days count from attendance going live (earlier days were never tracked).
+  const working = days!.filter((d) => d.shift && d.day >= ATTENDANCE_START && (d.day < today || d.state !== "not_in"));
   const totals = {
     present: working.filter((d) => d.state !== "not_in").length,
     late: days!.filter((d) => d.lateMinutes).length,
@@ -189,8 +202,11 @@ export default async function AttendancePage({ searchParams }: { searchParams: S
               <tr key={s.day} className={cx(!s.shift && s.state === "off" && "bg-sunken/40")}>
                 <td className={cx(td, "whitespace-nowrap font-medium text-ink")}>{formatDate(new Date(`${s.day}T00:00:00Z`))}</td>
                 <td className={cx(td, "text-muted")}>{s.shift ? shiftLabel(s.shift) : "—"}</td>
-                <td className={td}>{time(s.firstIn)}</td>
-                <td className={td}>{s.state === "in" ? "—" : time(s.lastOut)}</td>
+                <td className={td}>
+                  {time(s.firstIn)}
+                  <Sessions s={s} />
+                </td>
+                <td className={td}>{s.state === "in" ? <span className="text-good">In now</span> : time(s.lastOut)}</td>
                 <td className={td}>{s.workedMinutes ? minutesLabel(s.workedMinutes) : "—"}</td>
                 <td className={td}>
                   <Notes s={s} cal={cal} userId={person.id} today={today} />

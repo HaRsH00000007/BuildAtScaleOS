@@ -16,7 +16,9 @@ export function AttendanceBar({ today, now }: { today: DaySummary; now: Date }) 
   const remind = shouldRemind(s, now);
   const hours = s.shift ? `Your hours today: ${shiftLabel(s.shift)}` : "No working hours today";
   let text: string;
-  if (s.state === "in") text = `Clocked in since ${time(s.firstIn!)} · ${minutesLabel(s.workedMinutes)} today${s.lateMinutes ? ` · ${s.lateMinutes} min late` : ""}`;
+  // After a break, show when they came back, with the day's total.
+  const current = s.sessions[s.sessions.length - 1];
+  if (s.state === "in") text = `Clocked in since ${time(current?.inAt ?? s.firstIn!)} · ${minutesLabel(s.workedMinutes)} today${s.lateMinutes ? ` · started ${s.lateMinutes} min late` : ""}`;
   else if (s.state === "out") text = `Clocked out at ${time(s.lastOut!)} · ${minutesLabel(s.workedMinutes)} today${s.autoClosed ? " · you didn't clock out, so it closed at the end of your day" : ""}`;
   else if (s.missed) text = `You didn't clock in today. ${hours}.`;
   else if (remind) text = `Clock in to start your day. ${hours}.`;
